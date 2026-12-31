@@ -1,26 +1,26 @@
 # Realistic Damage for PengVIn
 
-A native [PengVIn](https://app.radicle.xyz/nodes/seed.radicle.garden/rad:z2K8fticzSEZb5PF9YDFk2GHY3V3b) mod for the steely wheely automobiley (the car game): cars crumple and break more like real ones. An unofficial port of LoronsoDev's RealisticDamage.
+A native [PengVIn](https://app.radicle.xyz/nodes/seed.radicle.garden/rad:z2K8fticzSEZb5PF9YDFk2GHY3V3b) mod for the steely wheely automobiley (the car game): cars crumple, fold and break more like real ones. An unofficial port of LoronsoDev's RealisticDamage, with folding added.
 
 - **More crumpling**: 2x for your car and 3x for the cars around you by default, each adjustable from 0.5x to 20x
+- **Your car folds around what it hits**: a pole leaves a deep notch in the nose, a wall flattens the whole front. The faster, the deeper: about 0.9 m at 60 mph. How deep and how much of the car bends is up to you
+- **Hard hits wreck your car**: losing 60 mph in one hit kills the engine
 - **Parts break off**: bumpers, doors, bonnets and wheels can come off in hard crashes
 - **Damaged engines keep failing**: a badly damaged engine wears down while it runs, until it dies
 - Mission cars are left alone unless you turn them on
 - **Ctrl + Shift + D** turns it on and off (rebindable)
 
+![A car folded around a concrete post](docs/fold.jpg)
+
+*A post at 65 mph.*
+
 ![A crumpled car after a crash](docs/crash.jpg)
 
-*Screenshot taken with your car's deformation turned up to 20x (the default is 2x).*
-
-What's new: see [CHANGELOG.md](CHANGELOG.md).
-
-## Download
-
-Get `realistic-damage-<version>.zip` from [Releases](../../releases).
+*Your car's deformation turned up to 20x (the default is 2x).*
 
 ## Requirements
 
-- PengVIn from the **unstable** channel (the one with mod support): 00ca019 or newer, mod ABI v1. Tested on v0.3.0 (709744f).
+- PengVIn stable 0.3.1 (2aba0df) or newer, or nightly 00ca019 or newer. Tested on nightly 8462b442.
 - Game version 1.0.2.1
 - Linux x86_64
 
@@ -28,10 +28,16 @@ VISE isn't needed.
 
 ## Install
 
+**In the PengVIn Launcher:** Mods → Browse, search for Realistic Damage and press Install. If it isn't in the list, add the link of this page under Sources there.
+
+**By hand:**
+
 1. Close the game.
-2. Extract the zip into `~/.local/share/PengVIn/mods/`. Make the `mods` folder if it's missing.
-3. Check that `~/.local/share/PengVIn/mods/realistic-damage/mod.toml` exists.
+2. Extract the zip from **Releases** on this page into `~/.local/share/PengVIn/mods/`. Make the `mods` folder if it's missing.
+3. Switch Realistic Damage on in the PengVIn Launcher, under Mods.
 4. Start the game, get in a car and hit something.
+
+You have Pole Crash? Remove it: folding is part of this mod now.
 
 ## Settings
 
@@ -41,6 +47,13 @@ Pause → PengVIn → Mods → Realistic Damage:
 |---|---|
 | Enabled | on / off |
 | Your car deformation (x) | 0.5 to 20, default **2** (1 = base game, below 1 = stiffer) |
+| Your car folds around what it hits | on / off |
+| Fold depth (x) | 0 to 3, default **1** |
+| Fold area (x) | 0.5 to 3, default **1**: how much of the body one hit bends. On a Dominator 1x moves 24 of its 72 body points, 2x moves 48, 3x moves all of them |
+| Deepest fold (% of the car) | 10 to 40, default **30**: however hard the hit, it stops here |
+| Folds from (mph) | 5 to 60, default **12**. Slower hits stay as the game does them |
+| Hard hits wreck your car | on / off |
+| Wreck speed (mph) | 10 to 200, default **60**: the speed lost in one hit |
 | Change other cars too | on / off |
 | Other cars deformation (x) | 0.5 to 20, default **3** |
 | Parts break off | on / off |
@@ -50,22 +63,28 @@ Pause → PengVIn → Mods → Realistic Damage:
 | Starts failing below (%) | default **70** |
 | Dies after (minutes) | default **7**, at 1x wear |
 | Wear when idling (x) | default **0.2** |
-| Extra wear at 100 km/h (x) | default **0.2** |
+| Extra wear at 62 mph (x) | default **0.2** |
 | Last gasp (seconds) | default **15** |
 | Hotkey | **Toggle Realistic Damage**, default **Ctrl + Shift + D** |
 
 ## Uninstall
 
-Delete the `realistic-damage` folder.
+Remove it in the PengVIn Launcher, or delete the `realistic-damage` folder.
 
 ## Building
 
 ```sh
-cargo build --release   # target/release/librealistic_damage.so
-cargo test --release
+cargo build --release --locked   # target/release/librealistic_damage.so
+cargo test --release --locked
 ```
 
-Put `librealistic_damage.so` next to `mod.toml` in a folder named `realistic-damage`. `vendor/pengvin-mod` is a copy of PengVIn's mod library (ABI v1).
+The release's library comes out byte for byte the same with:
+
+```sh
+docker run --rm -v "$PWD":/src -w /src rust:1-bookworm cargo build --release --locked
+```
+
+`vendor/pengvin-mod` is a copy of PengVIn's mod library (ABI v1).
 
 ## Credits and license
 

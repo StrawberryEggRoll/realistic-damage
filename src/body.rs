@@ -1,0 +1,199 @@
+//! A car's soft body: a coarse cage of points that is awake during a hit and frozen afterwards
+//! (addresses for 1.0.2.1), and the calls the fold needs. Only from the mod's tick.
+
+use crate::crush::V3;
+use crate::game::{DAMAGE_FN, ENTITY_FN, ENTITY_ID, Game, Handle, f};
+
+const GET_ENTITY_VELOCITY: u64 = 0x27306B56B7FA2D4E;
+const GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS: u64 = 0x4F1ED7B7E7660CD7;
+const SET_ENTITY_VELOCITY: u64 = 0x91692E90E3664484;
+const RAY: u64 = 0x5CE1AA79C886F927;
+const RAY_RESULT: u64 = 0xAEF704E212175383;
+const SMASH_VEHICLE_WINDOW: u64 = 0x6E20D1C36CF323AE;
+const FRAG_FN: usize = 0x4E98AB0;
+const HEADS: [(usize, [u8; 8]); 3] = [
+    (ENTITY_FN, [0x56, 0x48, 0x83, 0xEC, 0x20, 0xE8, 0x76, 0x22]),
+    (DAMAGE_FN, [0x89, 0xC8, 0x25, 0x00, 0x00, 0x3E, 0x00, 0x3D]),
+    (FRAG_FN, [0x48, 0x83, 0xEC, 0x28, 0xE8, 0x37, 0x00, 0x00]),
+];
+const MAX_POINTS: usize = 1024;
+
+#[repr(C, align(16))]
+struct A16([u64; 2]);
+
+fn pack(v: V3) -> [u64; 2] {
+    [f(v[0]) | f(v[1]) << 32, f(v[2])]
+}
+
+fn unpack(r: [u64; 2]) -> Option<V3> {
+    let v = [f32::from_bits(r[0] as u32), f32::from_bits((r[0] >> 32) as u32), f32::from_bits(r[1] as u32)];
+    v.iter().all(|c| c.is_finite()).then_some(v)
+}
+
+pub struct Pose {
+    pub at: V3,
+    pub axes: [V3; 3],
+}
+
+impl Pose {
+    pub fn local(&self, v: V3) -> V3 {
+        self.axes.map(|a| crate::crush::dot(a, v))
+    }
+
+    pub fn world(&self, p: V3) -> V3 {
+        std::array::from_fn(|i| self.at[i] + (0..3).map(|a| self.axes[a][i] * p[a]).sum::<f32>())
+    }
+}
+
+/// The awake soft body of a car.
+#[derive(Clone)]
+pub struct Cage {
+    pub live: usize,
+    pub rest: Vec<V3>,
+}
+
+impl Game {
+    /// Whether this is the game build the addresses are for.
+    pub fn can_fold(&self) -> bool {
+        let base = self.host.title_base();
+        base != 0
+            && HEADS.iter().all(|(at, want)| {
+                let mut got = [0u8; 8];
+                self.host.memory().read(base + at, &mut got) && got == *want
+            })
+    }
+
+    fn u64(&self, at: usize) -> Option<usize> {
+        let mut b = [0u8; 8];
+        self.host.memory().read(at, &mut b).then(|| u64::from_le_bytes(b) as usize)
+    }
+
+    fn u32(&self, at: usize) -> Option<u32> {
+        let mut b = [0u8; 4];
+        self.host.memory().read(at, &mut b).then(|| u32::from_le_bytes(b))
+    }
+
+    pub fn velocity(&self, h: Handle) -> Option<V3> {
+        unpack(self.call(GET_ENTITY_VELOCITY, &[h[0], h[1], u64::from(u32::MAX)])?)
+    }
+
+    pub fn set_velocity(&self, h: Handle, v: V3) {
+        let v = pack(v);
+        self.call::<1>(SET_ENTITY_VELOCITY, &[h[0], h[1], v[0], v[1]]);
+    }
+
+    fn offset(&self, h: Handle, v: V3) -> Option<V3> {
+        let v = pack(v);
+        unpack(self.call(GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS, &[h[0], h[1], v[0], v[1]])?)
+    }
+
+    pub fn pose(&self, h: Handle) -> Option<Pose> {
+        let at = self.offset(h, [0.0; 3])?;
+        let mut axes = [[0.0; 3]; 3];
+        for (i, a) in axes.iter_mut().enumerate() {
+            let mut unit = [0.0; 3];
+            unit[i] = 1.0;
+            let p = self.offset(h, unit)?;
+            *a = std::array::from_fn(|k| p[k] - at[k]);
+        }
+        Some(Pose { at, axes })
+    }
+
+    fn dent(&self, h: Handle) -> Option<usize> {
+        let base = self.host.title_base();
+        let m = self.host.memory();
+        let copy = A16(h);
+        // SAFETY: code heads were checked; the game's own natives call these the same way here.
+        let entity = unsafe { m.call_win64(base + ENTITY_FN, &[(&raw const copy) as u64]) }.ok()? as usize;
+        if entity == 0 {
+            return None;
+        }
+        let id = self.u32(entity + ENTITY_ID)?;
+        // SAFETY: as above.
+        let c01 = unsafe { m.call_win64(base + DAMAGE_FN, &[u64::from(id)]) }.ok()? as usize;
+        if c01 == 0 {
+            return None;
+        }
+        let owner = self.u64(c01 + 8)?;
+        // SAFETY: as above.
+        let frag = unsafe { m.call_win64(base + FRAG_FN, &[owner as u64]) }.ok()? as usize;
+        if frag == 0 {
+            return None;
+        }
+        self.u64(frag + 0xE0).filter(|d| *d != 0)
+    }
+
+    /// The car's cage while a hit keeps it awake.
+    pub fn cage(&self, h: Handle) -> Option<Cage> {
+        let dent = self.dent(h)?;
+        let w = self.u64(dent + 0x18).filter(|w| *w != 0)?;
+        let item = self.u32(self.u64(dent + 0x38)?)?;
+        if item & 0x100 == 0 {
+            return None; // not a part that bends
+        }
+        let id = self.u32(self.u64(dent + 0x48)? + (item & 0xFF) as usize * 0x260 + 0xC)?;
+        let ids = self.u64(self.u64(w + 0x2F8)? + 8)?;
+        let slot = self.u32(ids + (id >> 16) as usize * 8)? >> 16;
+        let body = self.u64(self.u64(w + 0x108)? + slot as usize * 8)?;
+        let count = self.u32(body + 0x24)? as usize;
+        if !(8..=MAX_POINTS).contains(&count) {
+            return None;
+        }
+        let first = self.u32(body + 0x38)? as usize;
+        let rest = self.points(self.u64(self.u64(body + 0x18)?)?, count)?;
+        let live = self.u64(w + 0x150)? + first * 16;
+        Some(Cage { live, rest })
+    }
+
+    pub fn points(&self, at: usize, count: usize) -> Option<Vec<V3>> {
+        let mut b = vec![0u8; count * 16];
+        if !self.host.memory().read(at, &mut b) {
+            return None;
+        }
+        let v: Vec<V3> = b
+            .chunks_exact(16)
+            .map(|c| std::array::from_fn(|i| f32::from_le_bytes([c[i * 4], c[i * 4 + 1], c[i * 4 + 2], c[i * 4 + 3]])))
+            .collect();
+        v.iter().flatten().all(|x| x.is_finite() && x.abs() < 50.0).then_some(v)
+    }
+
+    pub fn write_points(&self, at: usize, points: &[V3]) -> bool {
+        let mut b = Vec::with_capacity(points.len() * 16);
+        for p in points {
+            for v in [p[0], p[1], p[2], p[1]] {
+                b.extend(v.to_le_bytes());
+            }
+        }
+        // SAFETY: `at` is the live point array of a cage looked up in this same tick.
+        unsafe { self.host.memory().write(at, &b) }
+    }
+
+    /// Straight line through the world, ignoring the car: where it hits first.
+    pub fn ray(&self, from: V3, to: V3, car: Handle) -> Option<V3> {
+        const MAP_CARS_OBJECTS: u64 = 1 | 2 | 16;
+        let (a, b) = (pack(from), pack(to));
+        let id = self.call::<1>(RAY, &[a[0], a[1], b[0], b[1], MAP_CARS_OBJECTS, car[0], car[1], 7])?[0] as u32;
+        if id == 0 {
+            return None;
+        }
+        let (mut hit, mut end, mut normal, mut entity) = (A16([0; 2]), A16([0; 2]), A16([0; 2]), A16([0; 2]));
+        let state = self.call::<1>(
+            RAY_RESULT,
+            &[
+                u64::from(id),
+                (&raw mut hit) as u64,
+                (&raw mut end) as u64,
+                (&raw mut normal) as u64,
+                (&raw mut entity) as u64,
+                0,
+            ],
+        )?[0] as u32;
+        // SAFETY: live locals the game wrote through integer addresses.
+        let (hit, end) = unsafe { (std::ptr::read_volatile(&raw const hit.0), std::ptr::read_volatile(&raw const end.0)) };
+        (state == 2 && hit[0] & 0xFF != 0).then(|| unpack(end)).flatten()
+    }
+
+    pub fn smash_window(&self, h: Handle, which: u64) {
+        self.call::<1>(SMASH_VEHICLE_WINDOW, &[h[0], h[1], which]);
+    }
+}

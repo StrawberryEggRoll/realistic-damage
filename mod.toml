@@ -1,6 +1,6 @@
 name = "Realistic Damage"
-version = "1.0.4"
+version = "1.1.0"
 author = "StrawberryEggRoll (original mod: LoronsoDev)"
-description = "Cars crumple more, parts and wheels break off, and badly damaged engines keep failing until they die."
+description = "Cars crumple more and fold around what they hit, parts and wheels break off, and badly damaged engines keep failing until they die."
 library = "librealistic_damage.so"
-enabled = true
+enabled = false

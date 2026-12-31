@@ -44,10 +44,10 @@ const ALL: [(&str, u64); 14] = [
 /// The two lookups the deformation setter itself uses: handle -> entity (takes a pointer to the
 /// 16-byte handle), then the id at entity+0x9C -> the car's damage object, whose float at +0x284
 /// is the deformation scale. Addresses and code heads are the original's, for 1.0.2.1.
-const ENTITY_FN: usize = 0xD35050;
-const DAMAGE_FN: usize = 0x4DB7A10;
+pub const ENTITY_FN: usize = 0xD35050;
+pub const DAMAGE_FN: usize = 0x4DB7A10;
 const SETTER_FN: usize = 0x5E8B790;
-const ENTITY_ID: usize = 0x9C;
+pub const ENTITY_ID: usize = 0x9C;
 const SCALE: usize = 0x284;
 const CHECKS: [(usize, [u8; 16]); 3] = [
     (ENTITY_FN, [0x56, 0x48, 0x83, 0xEC, 0x20, 0xE8, 0x76, 0x22, 0x70, 0xFF, 0x48, 0x85, 0xC0, 0x74, 0x1E, 0x48]),
@@ -81,12 +81,12 @@ const ENGINE_PART: u64 = 0xC647B0E0;
 #[repr(C, align(16))]
 struct Out([u64; 8]);
 
-fn f(v: f32) -> u64 {
+pub fn f(v: f32) -> u64 {
     u64::from(v.to_bits())
 }
 
 pub struct Game {
-    host: Host,
+    pub host: Host,
     reader: Shared,
 }
 
@@ -100,7 +100,7 @@ impl Game {
         ALL.iter().filter(|(_, h)| !n.exists(*h)).map(|(name, _)| *name).collect()
     }
 
-    fn call<const N: usize>(&self, hash: u64, args: &[u64]) -> Option<[u64; N]> {
+    pub fn call<const N: usize>(&self, hash: u64, args: &[u64]) -> Option<[u64; N]> {
         // SAFETY: argument lists follow the handlers; the host refuses unknown hashes and other threads.
         unsafe { self.host.natives().call::<N>(hash, args) }
     }
@@ -136,8 +136,9 @@ impl Game {
         h != NONE && self.flag(DOES_ENTITY_EXIST, h)
     }
 
+    /// A car that can't be asked about counts as a mission's, so it is left alone.
     pub fn mission(&self, h: Handle) -> bool {
-        self.flag(IS_ENTITY_A_MISSION_ENTITY, h)
+        self.call::<1>(IS_ENTITY_A_MISSION_ENTITY, &h).is_none_or(|r| r[0] & 0xFF != 0)
     }
 
     pub fn speed(&self, h: Handle) -> Option<f32> {

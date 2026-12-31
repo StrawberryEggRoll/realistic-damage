@@ -8,7 +8,7 @@ version = "0.2.3"
 
 [[package]]
 name = "realistic-damage"
-version = "1.0.4"
+version = "1.1.0"
 dependencies = [
  "pengvin-mod",
 ]

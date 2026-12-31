@@ -5,8 +5,13 @@
 //! port ran the original's endless loop as a VISE script (its own switched stack), and the game
 //! crashed with it.
 //!
+//! Folding around obstacles (`fold.rs`, `body.rs`, `crush.rs`) is this port's own addition.
+//!
 //! The port is GPL-3.0-or-later (see LICENSE).
 
+mod body;
+mod crush;
+mod fold;
 mod game;
 mod wear;
 
@@ -14,6 +19,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use fold::Fold;
 use game::{Game, Handle, NONE};
 use pengvin_mod::actions::{ActionId, KeyChord};
 use pengvin_mod::config::ConfigId;
@@ -44,6 +50,13 @@ struct Ids {
     idle: ConfigId,
     at100: ConfigId,
     gasp: ConfigId,
+    fold: ConfigId,
+    fold_depth: ConfigId,
+    fold_area: ConfigId,
+    fold_most: ConfigId,
+    fold_from: ConfigId,
+    wreck: ConfigId,
+    wreck_mph: ConfigId,
 }
 
 #[derive(Clone, Copy)]
@@ -100,6 +113,7 @@ struct State {
     since: f32,
     timer: Option<i32>,
     was_on: bool,
+    nearby: bool,
     mission: bool,
     /// Which first-time log lines were written, so a crash shows how far the mod got.
     logged: u32,
@@ -117,6 +131,7 @@ struct RealisticDamage {
     game: Game,
     ids: Mutex<Ids>,
     state: Mutex<State>,
+    fold: Mutex<Fold>,
     toggle: AtomicBool,
     failed: AtomicBool,
 }
@@ -161,9 +176,9 @@ impl RealisticDamage {
         }
     }
 
-    /// Mod switched off: every changed car gets its own stiffness back.
-    fn restore(&self, s: &mut State) {
-        for car in s.cars.drain(..) {
+    /// The cars that are no longer to be changed get their own stiffness back.
+    fn restore(&self, s: &mut State, which: impl Fn(&Car) -> bool) {
+        for car in s.cars.extract_if(.., |c| which(c)) {
             if let Some(scale) = car.scale
                 && self.game.exists(car.h)
             {
@@ -284,10 +299,9 @@ impl RealisticDamage {
             let id = lock(&self.ids).enabled;
             let on = !self.host.config().get_bool(id);
             self.host.config().set_bool(id, on);
-            self.host.toast(
-                if on { "Realistic Damage on" } else { "Realistic Damage off" },
-                1_500,
-            );
+            let msg = if on { "Realistic Damage on" } else { "Realistic Damage off" };
+            self.host.toast(msg, 1_500);
+            self.log(LogLevel::Info, if on { "switched on" } else { "switched off" });
         }
         if !ready {
             // cars gone by the time it is ready again are dropped at the next prune
@@ -307,7 +321,7 @@ impl RealisticDamage {
         let r = self.rules();
         if !r.enabled {
             if s.was_on {
-                self.restore(s);
+                self.restore(s, |_| true);
                 s.was_on = false;
             }
             return;
@@ -315,7 +329,17 @@ impl RealisticDamage {
         s.was_on = true;
         if r.mission != s.mission {
             s.mission = r.mission;
-            s.cars.retain(|c| !c.skip);
+            if r.mission {
+                s.cars.retain(|c| !c.skip);
+            } else {
+                self.restore(s, |c| !c.mine && self.game.mission(c.h));
+            }
+        }
+        if r.nearby != s.nearby {
+            s.nearby = r.nearby;
+            if !r.nearby {
+                self.restore(s, |c| !c.mine);
+            }
         }
         let g = &self.game;
         let ped = g.player();
@@ -360,6 +384,26 @@ impl RealisticDamage {
     }
 }
 
+impl RealisticDamage {
+    fn fold_frame(&self, dt: f32, ready: bool) {
+        let i = *lock(&self.ids);
+        let c = self.host.config();
+        let fold = &mut *lock(&self.fold);
+        if !ready || !c.get_bool(i.enabled) || !c.get_bool(i.fold) {
+            fold.reset();
+            return;
+        }
+        let f = |id, lo: f64, hi: f64| c.get_float(id).clamp(lo, hi) as f32;
+        let rules = fold::Rules {
+            depth: f(i.fold_depth, 0.0, 3.0),
+            reach: crush::Reach { area: f(i.fold_area, 0.5, 3.0), most: c.get_int(i.fold_most).clamp(10, 40) as f32 / 100.0 },
+            from_mph: f(i.fold_from, 5.0, 60.0),
+            wreck_mph: c.get_bool(i.wreck).then(|| f(i.wreck_mph, 10.0, 200.0)),
+        };
+        fold.frame(&self.game, &rules, dt);
+    }
+}
+
 impl NativeMod for RealisticDamage {
     fn init(host: Host) -> Result<Self, String> {
         Ok(Self {
@@ -367,6 +411,7 @@ impl NativeMod for RealisticDamage {
             game: Game::new(host),
             ids: Mutex::default(),
             state: Mutex::default(),
+            fold: Mutex::default(),
             toggle: AtomicBool::new(false),
             failed: AtomicBool::new(false),
         })
@@ -384,6 +429,16 @@ impl NativeMod for RealisticDamage {
         *lock(&self.ids) = Ids {
             enabled: flag("enabled", "Enabled", "Switch the damage changes on or off.", true)?,
             mine: num("your_car", "Your car deformation (x)", "1 = base game, below 1 = stiffer.", 2.0, 0.5, 20.0, 0.25)?,
+            fold: flag("fold", "Your car folds around what it hits", "A pole leaves a deep notch, a wall flattens the whole front.", true)?,
+            fold_depth: num("fold_depth", "Fold depth (x)", "1 = about 0.9 m at 60 mph.", 1.0, 0.0, 3.0, 0.1)?,
+            fold_area: num("fold_area", "Fold area (x)", "How much of the body one hit bends. Higher = more of the car.", 1.0, 0.5, 3.0, 0.25)?,
+            fold_most: need(
+                c.register_int("fold_most", "Deepest fold (% of the car)", "However hard the hit, it stops here.", 30, 10, 40, 5, None, 0),
+                "fold_most",
+            )?,
+            fold_from: num("fold_from", "Folds from (mph)", "Slower hits stay as the game does them.", 12.0, 5.0, 60.0, 1.0)?,
+            wreck: flag("wreck", "Hard hits wreck your car", "The engine dies right away.", true)?,
+            wreck_mph: num("wreck_mph", "Wreck speed (mph)", "Speed lost in one hit that kills the engine.", 60.0, 10.0, 200.0, 5.0)?,
             nearby: flag("nearby", "Change other cars too", "Off: only the car you are in is changed.", true)?,
             others: num("other_cars", "Other cars deformation (x)", "1 = base game, below 1 = stiffer.", 3.0, 0.5, 20.0, 0.25)?,
             parts: flag("parts", "Parts break off", "Bumpers, doors and bonnets can come off.", true)?,
@@ -396,7 +451,7 @@ impl NativeMod for RealisticDamage {
             )?,
             minutes: num("engine_minutes", "Dies after (minutes)", "Minutes of driving at wear x1 from the threshold until it dies.", 7.0, 0.5, 60.0, 0.5)?,
             idle: num("wear_idle", "Wear when idling (x)", "How fast it wears standing still.", 0.2, 0.0, 10.0, 0.1)?,
-            at100: num("wear_100", "Extra wear at 100 km/h (x)", "Added at 100 km/h.", 0.2, 0.0, 10.0, 0.1)?,
+            at100: num("wear_100", "Extra wear at 62 mph (x)", "Added at 62 mph, the faster the more.", 0.2, 0.0, 10.0, 0.1)?,
             gasp: num("last_gasp", "Last gasp (seconds)", "How long it hangs on at the bottom before it dies.", 15.0, 0.0, 120.0, 1.0)?,
         };
         host.actions()
@@ -412,11 +467,14 @@ impl NativeMod for RealisticDamage {
         Ok(())
     }
 
-    fn tick(&self, _frame: u32, _dt: f64, player_ready: bool) {
+    fn tick(&self, _frame: u32, dt: f64, player_ready: bool) {
         if self.failed.load(Ordering::Acquire) {
             return;
         }
-        if catch_unwind(AssertUnwindSafe(|| self.frame(player_ready))).is_err() {
+        if catch_unwind(AssertUnwindSafe(|| {
+            self.frame(player_ready);
+            self.fold_frame((dt as f32).clamp(0.0, 0.1), player_ready);
+        })).is_err() {
             self.failed.store(true, Ordering::Release);
             self.log(LogLevel::Error, "stopped after an internal error");
         }
