@@ -37,8 +37,6 @@ VISE isn't needed.
 3. Switch Realistic Damage on in the PengVIn Launcher, under Mods.
 4. Start the game, get in a car and hit something.
 
-You have Pole Crash? Remove it: folding is part of this mod now.
-
 ## Settings
 
 Pause → PengVIn → Mods → Realistic Damage:
