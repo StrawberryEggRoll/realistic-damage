@@ -1,14 +1,22 @@
 //! A stand-in for the game: one vehicle that goes as fast as the test says.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
 
 use crate::body::{Cage, Pose};
 use crate::crush::V3;
-use crate::fold::World;
-use crate::game::Handle;
+use crate::fold::{Others, Rules, Sides, World};
+use crate::game::{Handle, NONE};
+
+/// The same rules for every car, and all of them may be changed.
+pub fn all(r: Rules) -> Sides {
+    Sides { mine: r, others: r, who: Others { nearby: true, mission: true } }
+}
 
 pub struct Stand {
     speed: Cell<V3>,
+    /// The player is not in it.
+    pub on_foot: Cell<bool>,
     pub boat: Cell<bool>,
     pub touching: Cell<bool>,
     /// The body does not wake up, as when a script stops the car.
@@ -23,12 +31,17 @@ pub struct Stand {
     pub engine: Cell<f32>,
     pub body: Cell<f32>,
     pub sinks: Cell<bool>,
+    /// The damage each part was given.
+    pub parts: RefCell<BTreeMap<u32, f32>>,
+    /// The doors that were broken off.
+    pub doors: RefCell<Vec<u32>>,
 }
 
 impl Default for Stand {
     fn default() -> Self {
         Self {
             speed: Cell::default(),
+            on_foot: Cell::default(),
             boat: Cell::default(),
             touching: Cell::default(),
             asleep: Cell::default(),
@@ -40,6 +53,8 @@ impl Default for Stand {
             engine: Cell::new(1.0),
             body: Cell::new(1.0),
             sinks: Cell::default(),
+            parts: RefCell::default(),
+            doors: RefCell::default(),
         }
     }
 }
@@ -50,7 +65,25 @@ impl Stand {
     }
 }
 
-fn shape() -> Vec<V3> {
+/// Doors with their handles, bonnet and boot, where a real four-door car has them.
+pub const BONES: [(&str, V3); 10] = [
+    ("door_dside_f", [-0.82, 0.75, 0.3]),
+    ("handle_dside_f", [-0.80, -0.16, 0.4]),
+    ("door_dside_r", [-0.79, -0.34, 0.3]),
+    ("handle_dside_r", [-0.78, -1.21, 0.4]),
+    ("door_pside_f", [0.82, 0.75, 0.3]),
+    ("handle_pside_f", [0.80, -0.16, 0.4]),
+    ("door_pside_r", [0.79, -0.34, 0.3]),
+    ("handle_pside_r", [0.78, -1.21, 0.4]),
+    ("bonnet", [0.0, 0.79, 0.6]),
+    ("boot", [0.0, -1.89, 0.6]),
+];
+
+pub fn bone(name: u32) -> Option<V3> {
+    BONES.iter().find(|(n, _)| crate::loose::id(n) == name).map(|(_, at)| *at)
+}
+
+pub fn shape() -> Vec<V3> {
     let mut v = Vec::new();
     for z in [-0.16, 0.41, 1.0] {
         for y in [-2.6, -1.6, -0.6, 0.4, 1.4, 2.4] {
@@ -63,10 +96,22 @@ fn shape() -> Vec<V3> {
 impl World for Stand {
     fn log(&self, _: &str) {}
     fn car(&self) -> Handle {
-        [1, 1]
+        if self.on_foot.get() { NONE } else { [1, 1] }
+    }
+    fn exists(&self, _: Handle) -> bool {
+        true
+    }
+    fn mission(&self, _: Handle) -> bool {
+        false
     }
     fn can_fold(&self) -> bool {
         true
+    }
+    fn bends(&self, _: Handle) -> bool {
+        true
+    }
+    fn bone(&self, _: Handle, name: u32) -> Option<V3> {
+        bone(name)
     }
     fn velocity(&self, _: Handle) -> Option<V3> {
         Some(self.speed.get())
@@ -96,6 +141,12 @@ impl World for Stand {
         (from[0].abs() < 0.2).then_some([from[0], 2.45, from[2]])
     }
     fn smash_window(&self, _: Handle, _: u64) {}
+    fn damage_part(&self, _: Handle, part: u32, share: f32) {
+        *self.parts.borrow_mut().entry(part).or_default() += share;
+    }
+    fn break_door(&self, _: Handle, door: u32) {
+        self.doors.borrow_mut().push(door);
+    }
     fn engine_health(&self, _: Handle) -> Option<f32> {
         Some(self.engine.get())
     }

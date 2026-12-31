@@ -16,14 +16,16 @@ const TOUCH: f32 = 0.15;
 const FROM_MPH: f32 = 10.0;
 /// What the engine takes of the hull's damage.
 const ENGINE: f32 = 0.6;
+/// Seconds that damage may take to arrive; an engine that can't be hurt is left alone after that.
+const SENDING: f32 = 5.0;
 
 #[derive(Default)]
 pub struct Boat {
     past: Vec<V3>,
     touched: f32,
     hit: Option<Hit>,
-    /// Where the last hit is taking the engine's health.
-    engine: Option<f32>,
+    /// Where the last hit is taking the engine's health, and how long that may still take.
+    engine: Option<(f32, f32)>,
     sunk: bool,
 }
 
@@ -34,20 +36,31 @@ struct Hit {
 }
 
 impl Boat {
-    /// True when this hit wrecked the boat: its engine is to be killed a little later.
-    pub fn frame<W: World>(&mut self, game: &W, boat: Handle, now: V3, wreck_mph: f32, dt: f32) -> bool {
-        if let (Some(to), Some(health)) = (self.engine, game.engine_health(boat)) {
-            if health - to > 0.01 {
+    /// Whether a hit is still being worked out.
+    pub fn busy(&self) -> bool {
+        self.hit.is_some() || self.engine.is_some()
+    }
+
+    /// Nobody is at the wheel, or boats are to be left alone: only whether it sank is kept.
+    pub fn rest(&mut self) {
+        *self = Self { sunk: self.sunk, ..Self::default() };
+    }
+
+    /// True when this hit wrecked the boat: its engine is to be killed a little later. Without the
+    /// player (`mine`) only what has begun goes on: a hard hit throws them off a jet ski.
+    pub fn frame<W: World>(&mut self, game: &W, boat: Handle, now: V3, wreck_mph: f32, mine: bool, dt: f32) -> bool {
+        if let Some((to, left)) = self.engine {
+            let health = game.engine_health(boat).filter(|h| h - to > 0.01 && left > 0.0);
+            if let Some(health) = health {
                 game.add_engine_damage(boat, engine_send(health, to));
-            } else {
-                self.engine = None;
             }
+            self.engine = health.map(|_| (to, left - dt));
         }
         // waves and scripts slow a boat too, but they don't touch it
         self.touched = if game.collided(boat) { TOUCH } else { self.touched - dt };
         let before = self.past.iter().copied().max_by(|a, b| flat(*a).total_cmp(&flat(*b))).unwrap_or(now);
         let off = |from: V3| flat(std::array::from_fn(|k| from[k] - now[k])).min(flat(from));
-        if self.hit.is_none() && self.touched > 0.0 && off(before) > 1.5 {
+        if mine && self.hit.is_none() && self.touched > 0.0 && off(before) > 1.5 {
             self.hit = Some(Hit { before, lost: 0.0, age: 0.0 });
         }
         if self.past.len() >= PAST {
@@ -77,7 +90,7 @@ impl Boat {
             return true;
         }
         // never all of it: a boat with a dead engine and a sound hull just drifts
-        self.engine = game.engine_health(boat).map(|h| (h - share * ENGINE).max(0.1));
+        self.engine = game.engine_health(boat).map(|h| ((h - share * ENGINE).max(0.1), SENDING));
         game.log(&format!("boat hit: lost {mph:.0} mph, {:.0}% of the hull left", left * 100.0));
         false
     }
@@ -88,12 +101,13 @@ mod tests {
     use super::*;
     use crate::crush::Reach;
     use crate::fold::{Fold, Folding, Rules};
-    use crate::testing::Stand;
+    use crate::testing::{Stand, all};
 
     const RULES: Rules = Rules {
         fold: Some(Folding { depth: 1.0, reach: Reach { area: 1.0, most: 0.3 }, from_mph: 12.0 }),
         wreck_mph: Some(60.0),
         boat_mph: Some(50.0),
+        parts: true,
     };
 
     fn at_sea() -> Stand {
@@ -107,7 +121,7 @@ mod tests {
             g.go([mph / MPH, 0.0, 0.0]);
             g.touching.set(touch);
             for _ in 0..ticks {
-                f.frame(g, r, 1.0 / 60.0);
+                f.frame(g, &all(*r), &[], 1.0 / 60.0);
             }
         }
     }
@@ -140,12 +154,12 @@ mod tests {
         let (g, mut f) = (at_sea(), Fold::default());
         g.go([20.0 / MPH, 0.0, 0.0]);
         for _ in 0..10 {
-            f.frame(&g, &RULES, 1.0 / 60.0);
+            f.frame(&g, &all(RULES), &[], 1.0 / 60.0);
         }
         g.go([0.0; 3]);
         g.touching.set(true);
         for _ in 0..200 {
-            f.frame(&g, &RULES, 1.0 / 60.0);
+            f.frame(&g, &all(RULES), &[], 1.0 / 60.0);
         }
         assert!((g.body.get() - 0.6).abs() < 0.01);
     }

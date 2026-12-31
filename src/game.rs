@@ -3,39 +3,44 @@
 
 use std::sync::{Mutex, PoisonError};
 
-use crate::body::{HAS_ENTITY_COLLIDED_WITH_ANYTHING, IS_PED_IN_ANY_BOAT, SET_BOAT_SINKS_WHEN_WRECKED};
+use crate::body::{
+    GET_ENTITY_BONE_INDEX_BY_NAME, GET_VEHICLE_CLASS, GET_WORLD_POSITION_OF_ENTITY_BONE, HAS_ENTITY_COLLIDED_WITH_ANYTHING,
+    IS_PED_IN_ANY_BOAT, SET_BOAT_SINKS_WHEN_WRECKED,
+};
 use crate::wear::{HEAD, array_len, plausible};
 use pengvin_mod::{Host, LogLevel};
 
 pub type Handle = [u64; 2];
 pub const NONE: Handle = [0, 0];
 
-const PLAYER_PED_ID: u64 = 0x6471F11FF69D8A77;
-const GET_VEHICLE_PED_IS_USING: u64 = 0xE5D157829F6B52FE;
-const GET_PED_NEARBY_VEHICLES: u64 = 0x05DEF27D30079634;
-const DOES_ENTITY_EXIST: u64 = 0xD1F0E9882BD42914;
-const IS_ENTITY_A_MISSION_ENTITY: u64 = 0xB24B442EEC7E6F09;
-const SET_VEHICLE_DEFORMATION_SCALE: u64 = 0x900563B76B45FEF7;
-const ENABLE_VEHICLE_PART_BREAKING: u64 = 0x017A5FD5D6677F0C;
-const SET_VEHICLE_WHEELS_CAN_BREAK: u64 = 0xFD8A04887C6EC83B;
-const SET_VEHICLE_CAN_DEFORM_WHEELS: u64 = 0x62DC67671EB57C32;
-const GET_VEHICLE_ENGINE_HEALTH: u64 = 0xBC4DDF7E6F240053;
-const GET_VEHICLE_PART_GROUP_DAMAGE: u64 = 0x93C629215C54A852;
-const GET_IS_VEHICLE_ENGINE_RUNNING: u64 = 0xD33613CFE552CF8A;
-const GET_ENTITY_SPEED: u64 = 0x5ACC207E04945AEF;
-const SET_VEHICLE_PART_GROUP_DAMAGE: u64 = 0xAE3C5DD8D5A27CA5;
-const GET_GAME_TIMER: u64 = 0x582C0998B0981713;
+pub const PLAYER_PED_ID: u64 = 0x6471F11FF69D8A77;
+pub const GET_VEHICLE_PED_IS_USING: u64 = 0xE5D157829F6B52FE;
+pub const GET_PED_NEARBY_VEHICLES: u64 = 0x05DEF27D30079634;
+pub const DOES_ENTITY_EXIST: u64 = 0xD1F0E9882BD42914;
+pub const IS_ENTITY_A_MISSION_ENTITY: u64 = 0xB24B442EEC7E6F09;
+pub const SET_VEHICLE_DEFORMATION_SCALE: u64 = 0x900563B76B45FEF7;
+pub const SET_VEHICLE_PART_DAMAGE: u64 = 0x7D6D6C67FD875D32;
+pub const SET_VEHICLE_DOOR_BROKEN: u64 = 0x5E39287F699930DF;
+pub const GET_VEHICLE_WHEELS_CAN_BREAK: u64 = 0xB2A7B40FB307E3DD;
+pub const SET_VEHICLE_WHEELS_CAN_BREAK: u64 = 0xFD8A04887C6EC83B;
+pub const GET_VEHICLE_ENGINE_HEALTH: u64 = 0xBC4DDF7E6F240053;
+pub const GET_VEHICLE_PART_GROUP_DAMAGE: u64 = 0x93C629215C54A852;
+pub const GET_IS_VEHICLE_ENGINE_RUNNING: u64 = 0xD33613CFE552CF8A;
+pub const GET_ENTITY_SPEED: u64 = 0x5ACC207E04945AEF;
+pub const SET_VEHICLE_PART_GROUP_DAMAGE: u64 = 0xAE3C5DD8D5A27CA5;
+pub const GET_GAME_TIMER: u64 = 0x582C0998B0981713;
 
-const ALL: [(&str, u64); 18] = [
+const ALL: [(&str, u64); 22] = [
     ("PLAYER_PED_ID", PLAYER_PED_ID),
     ("GET_VEHICLE_PED_IS_USING", GET_VEHICLE_PED_IS_USING),
     ("GET_PED_NEARBY_VEHICLES", GET_PED_NEARBY_VEHICLES),
     ("DOES_ENTITY_EXIST", DOES_ENTITY_EXIST),
     ("IS_ENTITY_A_MISSION_ENTITY", IS_ENTITY_A_MISSION_ENTITY),
     ("SET_VEHICLE_DEFORMATION_SCALE", SET_VEHICLE_DEFORMATION_SCALE),
-    ("ENABLE_VEHICLE_PART_BREAKING", ENABLE_VEHICLE_PART_BREAKING),
+    ("SET_VEHICLE_PART_DAMAGE", SET_VEHICLE_PART_DAMAGE),
+    ("SET_VEHICLE_DOOR_BROKEN", SET_VEHICLE_DOOR_BROKEN),
+    ("GET_VEHICLE_WHEELS_CAN_BREAK", GET_VEHICLE_WHEELS_CAN_BREAK),
     ("SET_VEHICLE_WHEELS_CAN_BREAK", SET_VEHICLE_WHEELS_CAN_BREAK),
-    ("SET_VEHICLE_CAN_DEFORM_WHEELS", SET_VEHICLE_CAN_DEFORM_WHEELS),
     ("GET_VEHICLE_ENGINE_HEALTH", GET_VEHICLE_ENGINE_HEALTH),
     ("GET_IS_VEHICLE_ENGINE_RUNNING", GET_IS_VEHICLE_ENGINE_RUNNING),
     ("GET_ENTITY_SPEED", GET_ENTITY_SPEED),
@@ -45,6 +50,9 @@ const ALL: [(&str, u64); 18] = [
     ("IS_PED_IN_ANY_BOAT", IS_PED_IN_ANY_BOAT),
     ("HAS_ENTITY_COLLIDED_WITH_ANYTHING", HAS_ENTITY_COLLIDED_WITH_ANYTHING),
     ("SET_BOAT_SINKS_WHEN_WRECKED", SET_BOAT_SINKS_WHEN_WRECKED),
+    ("GET_VEHICLE_CLASS", GET_VEHICLE_CLASS),
+    ("GET_ENTITY_BONE_INDEX_BY_NAME", GET_ENTITY_BONE_INDEX_BY_NAME),
+    ("GET_WORLD_POSITION_OF_ENTITY_BONE", GET_WORLD_POSITION_OF_ENTITY_BONE),
 ];
 
 /// The two lookups the deformation setter itself uses: handle -> entity (takes a pointer to the
@@ -52,10 +60,10 @@ const ALL: [(&str, u64); 18] = [
 /// is the deformation scale. Addresses and code heads are the original's, for 1.0.2.1.
 pub const ENTITY_FN: usize = 0xD35050;
 pub const DAMAGE_FN: usize = 0x4DB7A10;
-const SETTER_FN: usize = 0x5E8B790;
+pub const SETTER_FN: usize = 0x5E8B790;
 pub const ENTITY_ID: usize = 0x9C;
-const SCALE: usize = 0x284;
-const CHECKS: [(usize, [u8; 16]); 3] = [
+pub const SCALE: usize = 0x284;
+pub const CHECKS: [(usize, [u8; 16]); 3] = [
     (ENTITY_FN, [0x56, 0x48, 0x83, 0xEC, 0x20, 0xE8, 0x76, 0x22, 0x70, 0xFF, 0x48, 0x85, 0xC0, 0x74, 0x1E, 0x48]),
     (DAMAGE_FN, [0x89, 0xC8, 0x25, 0x00, 0x00, 0x3E, 0x00, 0x3D, 0x00, 0x00, 0x04, 0x00, 0x75, 0x33, 0x81, 0xE1]),
     (SETTER_FN, [0x48, 0x83, 0xEC, 0x68, 0xC5, 0xF8, 0x29, 0x74, 0x24, 0x50, 0x48, 0x8B, 0x01, 0x48, 0x8B, 0x49]),
@@ -81,9 +89,9 @@ impl Shared {
 }
 
 /// The engine part group (the game's own engine-health natives use it).
-const ENGINE_PART: u64 = 0xC647B0E0;
+pub const ENGINE_PART: u64 = 0xC647B0E0;
 /// The body group: a boat's hull.
-const BODY_PART: u64 = 0x7570E9F7;
+pub const BODY_PART: u64 = 0x7570E9F7;
 
 /// Room for a native's out value; aligned and zeroed.
 #[repr(C, align(16))]
@@ -240,16 +248,25 @@ impl Game {
         self.run(SET_VEHICLE_DEFORMATION_SCALE, &[h[0], h[1], f(v)])
     }
 
-    pub fn parts_break(&self, h: Handle) -> bool {
-        self.run(ENABLE_VEHICLE_PART_BREAKING, &[h[0], h[1], 1])
+    /// (vehicle, part, amount, relative to max, add to current, culprit handle, damage type)
+    pub fn damage_part(&self, h: Handle, part: u32, share: f32) {
+        self.run(SET_VEHICLE_PART_DAMAGE, &[h[0], h[1], u64::from(part), f(share), 1, 1, 0, 0, 0]);
     }
 
-    pub fn wheels_break(&self, h: Handle) -> bool {
-        self.run(SET_VEHICLE_WHEELS_CAN_BREAK, &[h[0], h[1], 1])
-            && self.run(SET_VEHICLE_CAN_DEFORM_WHEELS, &[h[0], h[1], 1])
+    /// (vehicle, door, make it vanish)
+    pub fn break_door(&self, h: Handle, door: u32) {
+        self.run(SET_VEHICLE_DOOR_BROKEN, &[h[0], h[1], u64::from(door), 0]);
     }
 
-    /// (vehicle, group, amount, relative to max, add to current, culprit handle, damage type)
+    pub fn wheels_can_break(&self, h: Handle) -> bool {
+        self.call::<1>(GET_VEHICLE_WHEELS_CAN_BREAK, &[h[0], h[1]]).is_some_and(|r| r[0] as u32 != 0)
+    }
+
+    pub fn let_wheels_break(&self, h: Handle, yes: bool) {
+        self.run(SET_VEHICLE_WHEELS_CAN_BREAK, &[h[0], h[1], u64::from(yes)]);
+    }
+
+    /// The same as `damage_part` for a whole group of parts.
     pub fn add_engine_damage(&self, h: Handle, amount: f32) {
         self.run(SET_VEHICLE_PART_GROUP_DAMAGE, &[h[0], h[1], ENGINE_PART, f(amount), 1, 1, 0, 0, 0]);
     }

@@ -7,7 +7,7 @@ A native [PengVIn](https://app.radicle.xyz/nodes/seed.radicle.garden/rad:z2K8fti
 - **Hard hits wreck your car**: losing 60 mph in one hit kills the engine
 - **Other cars fold too**, where they are hit and around what they hit. Their engine keeps running unless one hit takes 60 mph off them. You choose which parts of the mod other cars get, and how strong
 - **Boats take damage too**: ramming something hurts the hull and engine, and hard or repeated hits sink the boat. It has its own switch
-- **Parts break off**: bumpers, doors, bonnets and wheels can come off in hard crashes
+- **Parts break off**: bumpers, doors and bonnets come off where a car is hit hard, and wheels can break off
 - **Damaged engines keep failing**: a badly damaged engine wears down while it runs, until it dies
 - Mission cars are left alone unless you turn them on
 - **Ctrl + Shift + D** turns it on and off (rebindable)
@@ -51,7 +51,7 @@ Pause → PengVIn → Mods → Realistic Damage. The menu shows only what applie
 | Enabled | on / off |
 | Settings menu | **Dynamic**: this menu. **Compatible**: every setting on PengVIn's own page. Applies the next time the game starts |
 | Your car deformation (x) | 0.5 to 20, default **2** (1 = base game, below 1 = stiffer) |
-| Your car folds around what it hits | on / off |
+| Your car folds around what it hits | on / off. Motorbikes and bicycles have no bodywork that can bend, so they keep their shape |
 | Fold depth (x) | 0 to 3, default **1** |
 | Fold area (x) | 0.5 to 3, default **1**: how much of the body one hit bends. On a Dominator 1x moves 24 of its 72 body points, 2x moves 48, 3x moves all of them |
 | Deepest fold (% of the car) | 10 to 40, default **30**: however hard the hit, it stops here |
@@ -60,8 +60,8 @@ Pause → PengVIn → Mods → Realistic Damage. The menu shows only what applie
 | Wreck speed (mph) | 10 to 200, default **60**: the speed really lost in one hit |
 | Boats take damage too | on / off. Only the boat you're in. Boats have no body that can bend, so the hull doesn't change shape |
 | Boat wreck speed (mph) | 10 to 200, default **40**: the speed lost in one hit that sinks it. Slower hits add up, and hits under 10 mph do nothing |
-| Parts break off | on / off |
-| Wheels can break | on / off |
+| Parts break off | on / off. On, bumpers, doors and bonnets come off where your car is hit. Off, only what the game itself takes off |
+| Wheels can break | on / off. Off, they stay on |
 | Damaged engines keep failing | on / off |
 | Starts failing below (%) | default **70** |
 | Dies after (minutes) | default **7**, at 1x wear |
@@ -77,8 +77,8 @@ Pause → PengVIn → Mods → Realistic Damage. The menu shows only what applie
 | Change other cars too | on / off |
 | Other cars deformation (x) | 0.5 to 20, default **3** |
 | Other cars fold | on / off, with their own depth, area, deepest fold and starting speed (same ranges and defaults as yours) |
-| Other cars lose parts | on / off |
-| Other cars lose wheels | on / off |
+| Other cars lose parts | on / off, as for your car |
+| Other cars lose wheels | on / off. Off, they stay on |
 | Hard hits wreck other cars | on / off |
 | Other cars wreck speed (mph) | 10 to 200, default **60**: the speed really lost in one hit |
 | Their damaged engines keep failing | on / off, default **off**, so traffic doesn't slowly die after a crash |

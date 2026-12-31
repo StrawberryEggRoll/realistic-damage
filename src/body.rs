@@ -4,17 +4,20 @@
 use crate::crush::V3;
 use crate::game::{DAMAGE_FN, ENTITY_FN, ENTITY_ID, Game, Handle, f};
 
-const GET_ENTITY_VELOCITY: u64 = 0x27306B56B7FA2D4E;
-const GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS: u64 = 0x4F1ED7B7E7660CD7;
-const SET_ENTITY_VELOCITY: u64 = 0x91692E90E3664484;
-const RAY: u64 = 0x5CE1AA79C886F927;
-const RAY_RESULT: u64 = 0xAEF704E212175383;
-const SMASH_VEHICLE_WINDOW: u64 = 0x6E20D1C36CF323AE;
+pub const GET_ENTITY_VELOCITY: u64 = 0x27306B56B7FA2D4E;
+pub const GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS: u64 = 0x4F1ED7B7E7660CD7;
+pub const SET_ENTITY_VELOCITY: u64 = 0x91692E90E3664484;
+pub const GET_ENTITY_BONE_INDEX_BY_NAME: u64 = 0x3893EDB145357016;
+pub const GET_WORLD_POSITION_OF_ENTITY_BONE: u64 = 0xCB97E35A7D305AF1;
+pub const GET_VEHICLE_CLASS: u64 = 0xB9A1D69F41F0839E;
+pub const RAY: u64 = 0x5CE1AA79C886F927;
+pub const RAY_RESULT: u64 = 0xAEF704E212175383;
+pub const SMASH_VEHICLE_WINDOW: u64 = 0x6E20D1C36CF323AE;
 pub const IS_PED_IN_ANY_BOAT: u64 = 0xF73BB8B4588F1292;
 pub const HAS_ENTITY_COLLIDED_WITH_ANYTHING: u64 = 0x38B06F0020E78AE1;
 pub const SET_BOAT_SINKS_WHEN_WRECKED: u64 = 0x5FEE15E29D592CE8;
-const FRAG_FN: usize = 0x4E98AB0;
-const HEADS: [(usize, [u8; 8]); 3] = [
+pub const FRAG_FN: usize = 0x4E98AB0;
+pub const HEADS: [(usize, [u8; 8]); 3] = [
     (ENTITY_FN, [0x56, 0x48, 0x83, 0xEC, 0x20, 0xE8, 0x76, 0x22]),
     (DAMAGE_FN, [0x89, 0xC8, 0x25, 0x00, 0x00, 0x3E, 0x00, 0x3D]),
     (FRAG_FN, [0x48, 0x83, 0xEC, 0x28, 0xE8, 0x37, 0x00, 0x00]),
@@ -51,6 +54,11 @@ pub struct Pose {
 impl Pose {
     pub fn local(&self, v: V3) -> V3 {
         self.axes.map(|a| crate::crush::dot(a, v))
+    }
+
+    /// A place in the world, as seen from the car.
+    pub fn inside(&self, p: V3) -> V3 {
+        self.local(std::array::from_fn(|i| p[i] - self.at[i]))
     }
 
     pub fn world(&self, p: V3) -> V3 {
@@ -115,6 +123,18 @@ impl Game {
             *a = std::array::from_fn(|k| p[k] - at[k]);
         }
         Some(Pose { at, axes })
+    }
+
+    /// Where the part of a car with this name is, in the world; none if it has no such part.
+    pub fn bone(&self, h: Handle, name: u32) -> Option<V3> {
+        let index = self.call::<1>(GET_ENTITY_BONE_INDEX_BY_NAME, &[h[0], h[1], u64::from(name)])?[0] as u32 as i32;
+        (index >= 0).then(|| self.call(GET_WORLD_POSITION_OF_ENTITY_BONE, &[h[0], h[1], index as u64]))?.and_then(unpack)
+    }
+
+    /// Whether it has bodywork that bends. Motorbikes, bicycles and boats have none.
+    pub fn bends(&self, h: Handle) -> bool {
+        const NONE_OF: [u32; 3] = [8, 13, 14];
+        self.call::<1>(GET_VEHICLE_CLASS, &h).is_none_or(|r| !NONE_OF.contains(&(r[0] as u32)))
     }
 
     fn dent(&self, h: Handle) -> Option<usize> {

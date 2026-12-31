@@ -84,12 +84,20 @@ fn help(row: Row) -> &'static str {
 #[derive(Default)]
 pub struct Page {
     pub open: bool,
+    /// Opened with the button on a PengVIn build whose page can't be recognised, so nothing but the
+    /// player closes it.
+    pub by_hand: bool,
     others: bool,
     row: usize,
+    /// Closed by the player: a button that is still down is not also one for PengVIn's page behind it.
+    pub closing: bool,
+    /// Just opened: what the controller holds now was meant for PengVIn's page.
+    fresh: bool,
     pad_prev: u32,
     hold: (i32, Option<Instant>),
     restore_since: Option<Instant>,
-    restore_done: bool,
+    /// Y or Delete has to be let go before it counts.
+    restore_wait: bool,
 }
 
 #[derive(Debug, PartialEq)]
@@ -99,9 +107,15 @@ pub enum Nav {
     Restore,
 }
 
+/// Keys that go on while they are held. The others count once per press, and a press from before the
+/// window opened, like the one that opened it, not at all.
+pub fn repeats(vk: u8) -> bool {
+    matches!(vk, inp::VK_UP | inp::VK_DOWN | inp::VK_LEFT | inp::VK_RIGHT)
+}
+
 impl Page {
-    pub fn show(&mut self) {
-        *self = Self { open: true, ..Self::default() };
+    pub fn show(&mut self, by_hand: bool) {
+        *self = Self { open: true, by_hand, fresh: true, restore_wait: true, ..Self::default() };
     }
 
     pub fn hide(&mut self) {
@@ -127,12 +141,12 @@ impl Page {
     pub fn restore_hold(&mut self, held: bool) -> Nav {
         if !held {
             self.restore_since = None;
-            self.restore_done = false;
+            self.restore_wait = false;
             return Nav::Stay;
         }
         let start = *self.restore_since.get_or_insert_with(Instant::now);
-        if !self.restore_done && start.elapsed() >= RESTORE_HOLD {
-            self.restore_done = true;
+        if !self.restore_wait && start.elapsed() >= RESTORE_HOLD {
+            self.restore_wait = true;
             self.others = false;
             self.row = 0;
             return Nav::Restore;
@@ -162,7 +176,8 @@ impl Page {
     pub fn pad(&mut self, pads: &[Pad], s: &mut Settings) -> Nav {
         let buttons = pads.iter().fold(0, |all, p| all | p.buttons);
         let stick = pads.iter().map(|p| p.left_x).fold(0.0_f32, |a, x| if x.abs() > a.abs() { x } else { a });
-        let pressed = buttons & !self.pad_prev;
+        let fresh = std::mem::take(&mut self.fresh);
+        let pressed = if fresh { 0 } else { buttons & !self.pad_prev };
         self.pad_prev = buttons;
         for (button, vk) in [
             (inp::PAD_B, inp::VK_ESCAPE),
@@ -181,8 +196,8 @@ impl Page {
         };
         let now = Instant::now();
         let first = dir != self.hold.0;
-        if dir == 0 {
-            self.hold = (0, None);
+        if dir == 0 || fresh {
+            self.hold = (dir, None);
         } else if first || self.hold.1.is_some_and(|at| now >= at) {
             self.key(if dir < 0 { inp::VK_LEFT } else { inp::VK_RIGHT }, s);
             self.hold = (dir, Some(now + Duration::from_millis(if first { 350 } else { 70 })));
@@ -353,7 +368,7 @@ mod tests {
     #[test]
     fn the_page_for_other_cars_opens_and_closes() {
         let (mut p, mut s) = (Page::default(), Settings::default());
-        p.show();
+        p.show(false);
         go(&mut p, &s, Row::Others);
         assert_eq!(p.key(inp::VK_RETURN, &mut s), Nav::Stay);
         assert!(p.others);
@@ -376,5 +391,38 @@ mod tests {
         p.restore_since = Some(Instant::now() - RESTORE_HOLD);
         assert_eq!(p.restore_hold(true), Nav::Restore);
         assert!(!p.others && p.restore_hold(true) == Nav::Stay);
+        // held since before the window opened
+        p.show(false);
+        p.restore_since = Some(Instant::now() - RESTORE_HOLD);
+        assert_eq!(p.restore_hold(true), Nav::Stay);
+        p.restore_hold(false);
+        p.restore_since = Some(Instant::now() - RESTORE_HOLD);
+        assert_eq!(p.restore_hold(true), Nav::Restore);
+    }
+
+    #[test]
+    fn what_the_controller_holds_when_it_opens_does_nothing() {
+        let (mut p, mut s) = (Page::default(), Settings::default());
+        let pad = |buttons, left_x| [Pad { buttons, left_x, ..Pad::default() }];
+        p.show(false);
+        for _ in 0..3 {
+            assert_eq!(p.pad(&pad(inp::PAD_A | inp::PAD_B, 0.0), &mut s), Nav::Stay);
+        }
+        assert_eq!((s, p.row), (Settings::default(), 0));
+        p.pad(&pad(0, 0.0), &mut s);
+        p.pad(&pad(inp::PAD_A, 0.0), &mut s);
+        p.pad(&pad(inp::PAD_A, 0.0), &mut s);
+        assert!(!s.on(ENABLED), "once, with the next press");
+        // the same for a direction
+        let mut s = Settings::default();
+        p.show(false);
+        p.row = 1;
+        for _ in 0..3 {
+            p.pad(&pad(0, 1.0), &mut s);
+        }
+        assert_eq!(s, Settings::default());
+        p.pad(&pad(0, 0.0), &mut s);
+        p.pad(&pad(0, 1.0), &mut s);
+        assert!(s.on(MENU));
     }
 }

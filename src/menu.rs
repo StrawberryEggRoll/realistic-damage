@@ -1,12 +1,11 @@
-//! Whether PengVIn is showing this mod's settings page.
+//! Whether PengVIn is showing this mod's settings page, so the window can open there by itself.
+//! That page is the only place whose rows carry this mod's setting ids.
 //!
-//! The pause byte stays 1 for the whole pause menu and the phone. The settings
-//! window belongs only on Pause → PengVIn → Mods → Realistic Damage. That page is the only
-//! place whose rows carry this mod's setting ids.
+//! PengVIn has no call for this, so its own variables are read, and another build may lay them out
+//! differently. Then the page is simply not recognised, and the window opens with the button on it.
 
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
-use std::sync::OnceLock;
 
 use pengvin_mod::Host;
 
@@ -27,52 +26,45 @@ const SYMBOLS: [&[u8]; 3] = [
     b"_7pengvin12pengvin_menu4page16ACTIVE_TAB_ITEMS",
 ];
 
-struct Menu {
-    page: usize,
-    tab: usize,
-    items: usize,
+/// Where those variables are.
+pub struct Menu {
+    pub page: usize,
+    pub tab: usize,
+    pub items: usize,
 }
 
-static MENU: OnceLock<Option<Menu>> = OnceLock::new();
+impl Menu {
+    pub fn find() -> Option<Self> {
+        let maps = std::fs::read_to_string("/proc/self/maps").ok()?;
+        let (base, path) = pengvin_image(&maps)?;
+        let at = symbols(&path)?;
+        Some(Self { page: base.checked_add(at[0])?, tab: base.checked_add(at[1])?, items: base.checked_add(at[2])? })
+    }
 
-/// Whether this PengVIn build lets the settings page be recognised. Without it there is no window of our own.
-pub fn available() -> bool {
-    MENU.get_or_init(locate).is_some()
-}
-
-/// True while the PengVIn Mods page is showing one of `ids`.
-pub fn settings_page_open(host: &Host, ids: &[u32]) -> bool {
-    if ids.is_empty() {
-        return false;
+    /// Whether the Mods page is showing one of `ids`. A list that is being changed right now counts as no.
+    pub fn shows(&self, host: &Host, ids: &[u32]) -> bool {
+        let mem = host.memory();
+        let mut page = [0u8; 1];
+        let mut tab = [0u8; 4];
+        if !mem.read(self.page, &mut page) || page[0] == 0 {
+            return false;
+        }
+        if !mem.read(self.tab, &mut tab) || u32::from_le_bytes(tab) != TAB_MODS {
+            return false;
+        }
+        // std Mutex (0 while nobody holds it), then the row list: capacity, pointer, length
+        let head = || {
+            let mut b = [0u8; 32];
+            mem.read(self.items, &mut b).then(|| b.as_chunks::<8>().0.iter().map(|c| u64::from_le_bytes(*c) as usize).collect::<Vec<_>>())
+        };
+        let Some(before) = head() else { return false };
+        let [lock, cap, ptr, len] = before[..] else { return false };
+        if lock != 0 || ptr == 0 || len == 0 || len > cap || len > MAX_ROWS {
+            return false;
+        }
+        let mut rows = vec![0u8; len * ROW];
+        mem.read(ptr, &mut rows) && head() == Some(before) && rows_show_settings(&rows, ids)
     }
-    let Some(menu) = MENU.get_or_init(locate).as_ref() else {
-        return false;
-    };
-    let mem = host.memory();
-    let mut page = [0u8; 1];
-    let mut tab = [0u8; 4];
-    if !mem.read(menu.page, &mut page) || page[0] == 0 {
-        return false;
-    }
-    if !mem.read(menu.tab, &mut tab) || u32::from_le_bytes(tab) != TAB_MODS {
-        return false;
-    }
-    // std Mutex, then the row list: capacity, pointer, length.
-    let mut list = [0u8; 32];
-    if !mem.read(menu.items, &mut list) {
-        return false;
-    }
-    let cap = u64::from_le_bytes(list[8..16].try_into().unwrap()) as usize;
-    let ptr = u64::from_le_bytes(list[16..24].try_into().unwrap()) as usize;
-    let len = u64::from_le_bytes(list[24..32].try_into().unwrap()) as usize;
-    if ptr == 0 || len == 0 || len > cap || len > MAX_ROWS {
-        return false;
-    }
-    let mut rows = vec![0u8; len * ROW];
-    if !mem.read(ptr, &mut rows) {
-        return false;
-    }
-    rows_show_settings(&rows, ids)
 }
 
 fn rows_show_settings(rows: &[u8], ids: &[u32]) -> bool {
@@ -91,13 +83,6 @@ fn rows_show_settings(rows: &[u8], ids: &[u32]) -> bool {
         }
     }
     false
-}
-
-fn locate() -> Option<Menu> {
-    let maps = std::fs::read_to_string("/proc/self/maps").ok()?;
-    let (base, path) = pengvin_image(&maps)?;
-    let at = symbols(&path)?;
-    Some(Menu { page: base.checked_add(at[0])?, tab: base.checked_add(at[1])?, items: base.checked_add(at[2])? })
 }
 
 fn pengvin_image(maps: &str) -> Option<(usize, String)> {

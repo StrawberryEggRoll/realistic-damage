@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.2.1 (2026-12-31)
+
+- **Parts come off where a car is hit.** Bumpers, doors and bonnets of your car and of other cars break off in hard hits. The switches for parts and wheels did nothing until now: you only saw what the game itself takes off. With the wheel switches off, the wheels now stay on.
+- Fixed: a car that a mission starts to use while it is crashing is now left alone right away.
+- Fixed: changing cars right after a wreck could kill the engine of the wrong car.
+- Fixed: getting out during a crash stopped the fold halfway.
+- Fixed: trucks and buses often didn't bend at low things such as bollards and barriers.
+- Fixed: the **Settings** button does its job even when the mod can't recognise PengVIn's page.
+- Fixed: the controller button that opened the settings also switched the mod off, and B went back two steps at once.
+- Fixed: with the Compatible menu, PengVIn's defaults were the values you had when the game started. Percentages showed as steps, such as 21 / 31.
+- Fixed: settings changed in the PengVIn Launcher could be overwritten.
+- Motorbikes, bicycles and boats have no bodywork that can bend, so the mod no longer tries.
+
 ## 1.2.0 (2026-12-31)
 
 - **Boats take damage too.** Ramming something hurts the hull and the engine of the boat you're in, and hits add up. Losing 40 mph in one hit sinks it. The speed is adjustable, and boats have their own switch.

@@ -68,8 +68,8 @@ pub static FIELDS: [Field; 35] = [
     Field { key: "fold_from", label: "Folds from", help: "Slower hits stay as the game does them.", kind: Kind::Num(5.0, 60.0, 1.0, " mph"), default: 12.0 },
     Field { key: "wreck", label: "Hard hits wreck your car", help: "The engine dies right away. Works without folding too.", kind: Kind::Bool, default: 1.0 },
     Field { key: "wreck_mph", label: "Wreck speed", help: "Speed lost in one hit that kills the engine.", kind: Kind::Num(10.0, 200.0, 5.0, " mph"), default: 60.0 },
-    Field { key: "parts", label: "Parts break off", help: "Bumpers, doors and bonnets can come off your car.", kind: Kind::Bool, default: 1.0 },
-    Field { key: "wheels", label: "Wheels can break", help: "Wheels can bend and break off on heavy hits.", kind: Kind::Bool, default: 1.0 },
+    Field { key: "parts", label: "Parts break off", help: "Bumpers, doors and bonnets come off where your car is hit. Off: only what the game itself takes off.", kind: Kind::Bool, default: 1.0 },
+    Field { key: "wheels", label: "Wheels can break", help: "Wheels can break off on heavy hits. Off: they stay on.", kind: Kind::Bool, default: 1.0 },
     Field { key: "engine", label: "Damaged engine keeps failing", help: "A badly damaged engine wears down while it runs, until it dies.", kind: Kind::Bool, default: 1.0 },
     Field { key: "engine_below", label: "Starts failing below", help: "The game warns at 70%.", kind: Kind::Num(1.0, 99.0, 1.0, "%"), default: 70.0 },
     Field { key: "engine_minutes", label: "Dies after", help: "Minutes of driving at wear 1x, from the moment it starts failing until it dies.", kind: Kind::Num(0.5, 60.0, 0.5, " min"), default: 7.0 },
@@ -85,8 +85,8 @@ pub static FIELDS: [Field; 35] = [
     Field { key: "npc_fold_area", label: "Other cars fold area", help: "How much of the body one hit bends. Higher is more of the car.", kind: Kind::Num(0.5, 3.0, 0.25, "x"), default: 1.0 },
     Field { key: "npc_fold_most", label: "Other cars deepest fold (% of the car)", help: "However hard the hit, it stops here.", kind: Kind::Num(10.0, 40.0, 5.0, "%"), default: 30.0 },
     Field { key: "npc_fold_from", label: "Other cars fold from", help: "Slower hits stay as the game does them.", kind: Kind::Num(5.0, 60.0, 1.0, " mph"), default: 12.0 },
-    Field { key: "npc_parts", label: "Other cars lose parts", help: "Bumpers, doors and bonnets can come off.", kind: Kind::Bool, default: 1.0 },
-    Field { key: "npc_wheels", label: "Other cars lose wheels", help: "Wheels can bend and break off on heavy hits.", kind: Kind::Bool, default: 1.0 },
+    Field { key: "npc_parts", label: "Other cars lose parts", help: "Bumpers, doors and bonnets come off where they are hit. Off: only what the game itself takes off.", kind: Kind::Bool, default: 1.0 },
+    Field { key: "npc_wheels", label: "Other cars lose wheels", help: "Their wheels can break off on heavy hits. Off: they stay on.", kind: Kind::Bool, default: 1.0 },
     Field { key: "npc_wreck", label: "Hard hits wreck other cars", help: "Their engine dies right away in a really hard hit. Otherwise it keeps running.", kind: Kind::Bool, default: 1.0 },
     Field { key: "npc_wreck_mph", label: "Other cars wreck speed", help: "Speed lost in one hit that kills their engine.", kind: Kind::Num(10.0, 200.0, 5.0, " mph"), default: 60.0 },
     Field { key: "npc_engine", label: "Their damaged engines keep failing", help: "Off, so traffic does not slowly die after a crash. On, it wears down like yours.", kind: Kind::Bool, default: 0.0 },
@@ -94,6 +94,10 @@ pub static FIELDS: [Field; 35] = [
     Field { key: "npc_engine_minutes", label: "Theirs die after", help: "Minutes of driving at wear 1x until they die.", kind: Kind::Num(0.5, 60.0, 0.5, " min"), default: 7.0 },
     Field { key: "mission", label: "Mission cars too", help: "Also change cars that belong to a mission. The car you drive is always included.", kind: Kind::Bool, default: 0.0 },
 ];
+
+/// The line in our file that says PengVIn's page had every setting. What its launcher changed since
+/// then counts; without this line the values it kept are old ones.
+const ON_PAGE: &str = "on_pengvins_page = 1";
 
 /// The values, in the order of [`FIELDS`]; a switch is 0 or 1.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -145,28 +149,28 @@ impl Settings {
         }
     }
 
-    /// Our own file, or the first time what PengVIn's page had (up to 1.1.0).
+    /// Our own file, with what PengVIn's page had if every setting was on it, or the first time (up
+    /// to 1.1.0 that page had them all).
     pub fn load(data: &Path) -> Self {
+        let page = data.parent().and_then(Path::parent).map(|p| p.join("config").join("realistic-damage.toml"));
+        let page = page.and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
         if let Ok(text) = std::fs::read_to_string(data.join("settings.toml")) {
-            return Self::parse(&text);
+            let s = Self::default().with(&text);
+            return if text.lines().any(|l| l == ON_PAGE) { s.with(&page) } else { s };
         }
-        let old = data.parent().and_then(Path::parent).map(|p| p.join("config").join("realistic-damage.toml"));
-        let s = old.and_then(|p| std::fs::read_to_string(p).ok()).map_or_else(Self::default, |text| {
-            let mut s = Self::parse(&text);
-            // one switch was for all cars
-            s.0[NPC_PARTS] = s.0[PARTS];
-            s.0[NPC_WHEELS] = s.0[WHEELS];
-            s
-        });
-        let _ = s.save(data);
+        let mut s = Self::default().with(&page);
+        // one switch was for all cars
+        s.0[NPC_PARTS] = s.0[PARTS];
+        s.0[NPC_WHEELS] = s.0[WHEELS];
         s
     }
 
-    /// Written beside it first, so a crash never leaves half a file.
-    pub fn save(&self, data: &Path) -> std::io::Result<()> {
+    /// `on_page`: PengVIn's page has every setting now. Written beside it first, so a crash never
+    /// leaves half a file.
+    pub fn save(&self, data: &Path, on_page: bool) -> std::io::Result<()> {
         std::fs::create_dir_all(data)?;
         let new = data.join("settings.toml.new");
-        std::fs::write(&new, self.text())?;
+        std::fs::write(&new, self.text() + if on_page { ON_PAGE } else { "" })?;
         std::fs::rename(new, data.join("settings.toml"))
     }
 
@@ -174,14 +178,15 @@ impl Settings {
         FIELDS.iter().zip(self.0).map(|(f, v)| format!("{} = {v}\n", f.key)).collect()
     }
 
-    fn parse(text: &str) -> Self {
-        let mut s = Self::default();
+    /// The settings with the values a file has for them.
+    fn with(self, text: &str) -> Self {
+        let mut s = self;
         for line in text.lines() {
             let Some((key, value)) = line.split_once('=') else { continue };
-            let (key, value) = (key.trim(), value.trim().trim_matches('"'));
+            let (key, value) = (key.trim(), value.trim());
             let v = match value {
-                "true" | "Compatible" => 1.0,
-                "false" | "Dynamic" => 0.0,
+                "true" => 1.0,
+                "false" => 0.0,
                 _ => value.parse().unwrap_or(f32::NAN),
             };
             if let Some(i) = FIELDS.iter().position(|f| f.key == key) {
@@ -204,8 +209,8 @@ mod tests {
             assert_eq!(FIELDS.iter().filter(|g| g.key == f.key).count(), 1, "{}", f.key);
         }
         assert_ne!(s, Settings::default());
-        assert_eq!(Settings::parse(&s.text()), s);
-        assert_eq!(Settings::parse("fold_depth = nonsense\nwreck_mph = 9999\nother = 3\n").get(WRECK_MPH), 200.0);
+        assert_eq!(Settings::default().with(&s.text()), s);
+        assert_eq!(Settings::default().with("fold_depth = nonsense\nwreck_mph = 9999\nother = 3\n").get(WRECK_MPH), 200.0);
     }
 
     #[test]
@@ -230,8 +235,12 @@ mod tests {
         std::fs::write(dir.join("config/realistic-damage.toml"), "your_car = 5.5\nparts = false\nfold_most = 25\n").unwrap();
         let s = Settings::load(&data);
         assert!(s.get(MINE) == 5.5 && s.get(MOST) == 25.0 && !s.on(PARTS) && !s.on(NPC_PARTS) && s.on(NPC_WHEELS));
+        s.save(&data, false).unwrap();
         std::fs::write(dir.join("config/realistic-damage.toml"), "your_car = 1.0\n").unwrap();
         assert_eq!(Settings::load(&data), s, "from then on our own file counts");
+        s.save(&data, true).unwrap();
+        let changed = Settings::load(&data);
+        assert!(changed.get(MINE) == 1.0 && changed.get(MOST) == 25.0, "unless that page had them all");
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -54,6 +54,27 @@ impl Way {
     }
 }
 
+/// The heights to look at from a body between `low` and `top`, and whether that is up at the roof.
+/// What a truck or a bus hits is often no higher than a car, so two of theirs stay down there.
+pub fn rows(low: f32, top: f32) -> Vec<(f32, bool)> {
+    let [first, second, roof] = [0.35, 0.55, 0.85].map(|share| (top - low) * share);
+    let mut rows = vec![(low + first.min(0.55), false), (low + second.min(0.9), false), (low + roof, true)];
+    if second > 1.1 {
+        rows.push((low + second, false));
+    }
+    rows
+}
+
+/// Where the car was touched, in its own space: what is in front of the body within reach of the first
+/// thing there.
+pub fn touched(rest: &[V3], way: Way, hits: &[Hit]) -> Vec<V3> {
+    const REACH: f32 = 0.3;
+    let gap = |h: &Hit| h.far - way.face(rest, h.side);
+    let first = hits.iter().map(gap).fold(f32::MAX, f32::min);
+    let near = hits.iter().filter(|h| gap(h) - first <= REACH);
+    near.map(|h| std::array::from_fn(|k| way.across[k] * h.side + way.d[k] * h.far)).collect()
+}
+
 /// How much of the car a fold takes in.
 #[derive(Clone, Copy, Debug)]
 pub struct Reach {
@@ -158,6 +179,18 @@ mod tests {
             s += 0.12;
         }
         v
+    }
+
+    /// Lower and upper edge of real bodies, and the heights above the lower one.
+    #[test]
+    fn tall_vehicles_look_low_too() {
+        let above = |low: f32, top: f32| rows(low, top).iter().map(|(z, _)| ((z - low) * 10.0).round() / 10.0).collect::<Vec<_>>();
+        assert_eq!(above(-0.48, 1.13), [0.6, 0.9, 1.4], "sultan");
+        assert_eq!(above(-0.47, 0.60), [0.4, 0.6, 0.9], "infernus2");
+        assert_eq!(above(-0.63, 1.52), [0.6, 0.9, 1.8, 1.2], "burrito");
+        assert_eq!(above(-0.87, 2.38), [0.6, 0.9, 2.8, 1.8], "bus2");
+        assert_eq!(above(-1.14, 2.94), [0.6, 0.9, 3.5, 2.2], "phantom3");
+        assert!(rows(-1.14, 2.94).iter().filter(|(_, roof)| *roof).eq(&[(-1.14 + 0.85 * 4.08, true)]));
     }
 
     #[test]
