@@ -5,6 +5,8 @@ A native [PengVIn](https://app.radicle.xyz/nodes/seed.radicle.garden/rad:z2K8fti
 - **More crumpling**: 2x for your car and 3x for the cars around you by default, each adjustable from 0.5x to 20x
 - **Your car folds around what it hits**: a pole leaves a deep notch in the nose, a wall flattens the whole front. The faster, the deeper: about 0.9 m at 60 mph. How deep and how much of the car bends is up to you
 - **Hard hits wreck your car**: losing 60 mph in one hit kills the engine
+- **Other cars fold too**, where they are hit and around what they hit. Their engine keeps running unless one hit takes 60 mph off them. You choose which parts of the mod other cars get, and how strong
+- **Boats take damage too**: ramming something hurts the hull and engine, and hard or repeated hits sink the boat. It has its own switch
 - **Parts break off**: bumpers, doors, bonnets and wheels can come off in hard crashes
 - **Damaged engines keep failing**: a badly damaged engine wears down while it runs, until it dies
 - Mission cars are left alone unless you turn them on
@@ -20,7 +22,7 @@ A native [PengVIn](https://app.radicle.xyz/nodes/seed.radicle.garden/rad:z2K8fti
 
 ## Requirements
 
-- PengVIn stable 0.3.1 (2aba0df) or newer, or nightly 00ca019 or newer. Tested on nightly 8462b442.
+- PengVIn stable 0.3.1 (2aba0df) or newer, or nightly 00ca019 or newer. Tested on nightly 10e2413d.
 - Game version 1.0.2.1
 - Linux x86_64
 
@@ -39,24 +41,27 @@ VISE isn't needed.
 
 ## Settings
 
-Pause → PengVIn → Mods → Realistic Damage:
+Pause → PengVIn → Mods → Realistic Damage. The menu shows only what applies:
+
+- Up and down move, left and right change a value. Enter or A turns a switch or opens a page
+- Hold Y or Delete for the defaults. Esc or B goes back
 
 | | |
 |---|---|
 | Enabled | on / off |
+| Settings menu | **Dynamic**: this menu. **Compatible**: every setting on PengVIn's own page. Applies the next time the game starts |
 | Your car deformation (x) | 0.5 to 20, default **2** (1 = base game, below 1 = stiffer) |
 | Your car folds around what it hits | on / off |
 | Fold depth (x) | 0 to 3, default **1** |
 | Fold area (x) | 0.5 to 3, default **1**: how much of the body one hit bends. On a Dominator 1x moves 24 of its 72 body points, 2x moves 48, 3x moves all of them |
 | Deepest fold (% of the car) | 10 to 40, default **30**: however hard the hit, it stops here |
 | Folds from (mph) | 5 to 60, default **12**. Slower hits stay as the game does them |
-| Hard hits wreck your car | on / off |
-| Wreck speed (mph) | 10 to 200, default **60**: the speed lost in one hit |
-| Change other cars too | on / off |
-| Other cars deformation (x) | 0.5 to 20, default **3** |
+| Hard hits wreck your car | on / off. Works with folding switched off too, and "Folds from" doesn't hold it back |
+| Wreck speed (mph) | 10 to 200, default **60**: the speed really lost in one hit |
+| Boats take damage too | on / off. Only the boat you're in. Boats have no body that can bend, so the hull doesn't change shape |
+| Boat wreck speed (mph) | 10 to 200, default **40**: the speed lost in one hit that sinks it. Slower hits add up, and hits under 10 mph do nothing |
 | Parts break off | on / off |
 | Wheels can break | on / off |
-| Mission cars too | on / off, default **off** |
 | Damaged engines keep failing | on / off |
 | Starts failing below (%) | default **70** |
 | Dies after (minutes) | default **7**, at 1x wear |
@@ -64,6 +69,22 @@ Pause → PengVIn → Mods → Realistic Damage:
 | Extra wear at 62 mph (x) | default **0.2** |
 | Last gasp (seconds) | default **15** |
 | Hotkey | **Toggle Realistic Damage**, default **Ctrl + Shift + D** |
+
+**Other cars** has its own page:
+
+| | |
+|---|---|
+| Change other cars too | on / off |
+| Other cars deformation (x) | 0.5 to 20, default **3** |
+| Other cars fold | on / off, with their own depth, area, deepest fold and starting speed (same ranges and defaults as yours) |
+| Other cars lose parts | on / off |
+| Other cars lose wheels | on / off |
+| Hard hits wreck other cars | on / off |
+| Other cars wreck speed (mph) | 10 to 200, default **60**: the speed really lost in one hit |
+| Their damaged engines keep failing | on / off, default **off**, so traffic doesn't slowly die after a crash |
+| Mission cars too | on / off, default **off** |
+
+Up to six other cars fold at the same time.
 
 ## Uninstall
 

@@ -2,13 +2,14 @@
 //! While a hit keeps one awake, this looks where the obstacle is and how wide, and pushes the
 //! body's points back there. The game keeps and draws the result itself.
 
-use pengvin_mod::{Host, LogLevel};
+use pengvin_mod::LogLevel;
 
+use crate::boat::Boat;
 use crate::body::{Cage, Pose};
 use crate::crush::{Hit, Reach, V3, Way, depth, dot, plan};
 use crate::game::{Game, Handle, NONE};
 
-const MPH: f32 = 2.236_94;
+pub const MPH: f32 = 2.236_94;
 /// The speed before the hit is the highest of this many ticks.
 const PAST: usize = 6;
 /// Seconds in which the speed lost still counts as this hit.
@@ -30,13 +31,104 @@ const BACK_LATER: f32 = 4.0;
 const UP: f32 = 1.5;
 const RAY_STEP: f32 = 0.12;
 
+/// What this file and `boat.rs` ask of the game, so the tests can stand in for it.
+pub trait World {
+    fn log(&self, msg: &str);
+    /// The vehicle the player is in, or `NONE`.
+    fn car(&self) -> Handle;
+    fn can_fold(&self) -> bool;
+    fn velocity(&self, h: Handle) -> Option<V3>;
+    fn set_velocity(&self, h: Handle, v: V3);
+    fn pose(&self, h: Handle) -> Option<Pose>;
+    fn cage(&self, h: Handle) -> Option<Cage>;
+    fn points(&self, at: usize, count: usize) -> Option<Vec<V3>>;
+    fn write_points(&self, at: usize, points: &[V3]) -> bool;
+    fn ray(&self, from: V3, to: V3, car: Handle) -> Option<V3>;
+    fn smash_window(&self, h: Handle, which: u64);
+    fn engine_health(&self, h: Handle) -> Option<f32>;
+    fn add_engine_damage(&self, h: Handle, amount: f32);
+    fn kill_engine(&self, h: Handle);
+    fn in_boat(&self) -> bool;
+    fn collided(&self, h: Handle) -> bool;
+    fn body_damage(&self, h: Handle) -> Option<f32>;
+    fn add_body_damage(&self, h: Handle, amount: f32);
+    fn sinks_when_wrecked(&self, h: Handle);
+}
+
+impl World for Game {
+    fn log(&self, msg: &str) {
+        self.host.log(LogLevel::Info, &format!("[Realistic Damage] {msg}"));
+    }
+    fn car(&self) -> Handle {
+        self.vehicle_using(self.player())
+    }
+    fn can_fold(&self) -> bool {
+        Game::can_fold(self)
+    }
+    fn velocity(&self, h: Handle) -> Option<V3> {
+        Game::velocity(self, h)
+    }
+    fn set_velocity(&self, h: Handle, v: V3) {
+        Game::set_velocity(self, h, v);
+    }
+    fn pose(&self, h: Handle) -> Option<Pose> {
+        Game::pose(self, h)
+    }
+    fn cage(&self, h: Handle) -> Option<Cage> {
+        Game::cage(self, h)
+    }
+    fn points(&self, at: usize, count: usize) -> Option<Vec<V3>> {
+        Game::points(self, at, count)
+    }
+    fn write_points(&self, at: usize, points: &[V3]) -> bool {
+        Game::write_points(self, at, points)
+    }
+    fn ray(&self, from: V3, to: V3, car: Handle) -> Option<V3> {
+        Game::ray(self, from, to, car)
+    }
+    fn smash_window(&self, h: Handle, which: u64) {
+        Game::smash_window(self, h, which);
+    }
+    fn engine_health(&self, h: Handle) -> Option<f32> {
+        Game::engine_health(self, h)
+    }
+    fn add_engine_damage(&self, h: Handle, amount: f32) {
+        Game::add_engine_damage(self, h, amount);
+    }
+    fn kill_engine(&self, h: Handle) {
+        Game::kill_engine(self, h);
+    }
+    fn in_boat(&self) -> bool {
+        Game::in_boat(self)
+    }
+    fn collided(&self, h: Handle) -> bool {
+        Game::collided(self, h)
+    }
+    fn body_damage(&self, h: Handle) -> Option<f32> {
+        Game::body_damage(self, h)
+    }
+    fn add_body_damage(&self, h: Handle, amount: f32) {
+        Game::add_body_damage(self, h, amount);
+    }
+    fn sinks_when_wrecked(&self, h: Handle) {
+        Game::sinks_when_wrecked(self, h);
+    }
+}
+
 #[derive(Clone, Copy)]
-pub struct Rules {
+pub struct Folding {
     pub depth: f32,
     pub reach: Reach,
     pub from_mph: f32,
-    /// Speed lost in one hit that kills the engine.
+}
+
+#[derive(Clone, Copy)]
+pub struct Rules {
+    pub fold: Option<Folding>,
+    /// Speed lost in one hit that kills a car's engine.
     pub wreck_mph: Option<f32>,
+    /// Speed lost in one hit that sinks a boat.
+    pub boat_mph: Option<f32>,
 }
 
 struct Crash {
@@ -48,6 +140,12 @@ struct Crash {
     age: f32,
     wrecked: bool,
     told: bool,
+    /// Whether this hit folds the body; off once its data stops making sense.
+    folds: bool,
+    /// Pushed away by what hit it, instead of stopped.
+    struck: bool,
+    /// For the log: whose car it is.
+    who: &'static str,
     drift: f32,
     /// The way it was going, in the world.
     ahead: V3,
@@ -57,10 +155,10 @@ struct Crash {
 impl Crash {
     /// Stopped by something solid, not just slowed by something that gave way.
     fn stopped(&self) -> bool {
-        self.lost >= 0.6 * flat(self.before)
+        !self.struck && self.lost >= 0.6 * flat(self.before)
     }
 
-    /// The speed the hit took. A stopped car lost all of it: part of the way it is only still
+    /// The speed the fold is made for. A stopped car lost all of it: part of the way it is only still
     /// moving because it folds.
     fn impact(&self) -> f32 {
         if self.stopped() && self.age > FOLD { flat(self.before) } else { self.lost }
@@ -70,13 +168,26 @@ impl Crash {
 #[derive(Default)]
 pub struct Fold {
     car: Option<Handle>,
+    /// Set while that vehicle is a boat.
+    boat: Option<Boat>,
+    body: Body,
+    /// The cars around the player's.
+    others: Vec<(Handle, Body)>,
+    known: Option<bool>,
+}
+
+/// One car's last speeds and the hit it is in.
+#[derive(Default)]
+struct Body {
     past: Vec<V3>,
     crash: Option<Crash>,
-    known: Option<bool>,
     wreck_in: Option<f32>,
 }
 
-fn flat(v: V3) -> f32 {
+/// Other cars that fold at the same time; looking for what a car hit takes some 90 rays.
+const MOST_OTHERS: usize = 6;
+
+pub fn flat(v: V3) -> f32 {
     v[0].hypot(v[1])
 }
 
@@ -97,11 +208,7 @@ fn hold(crash: &Crash, now: V3, deep: f32) -> V3 {
     [ahead[0] * along + side[0] * across, ahead[1] * along + side[1] * across, up]
 }
 
-fn log(host: Host, msg: &str) {
-    host.log(LogLevel::Info, &format!("[Realistic Damage] {msg}"));
-}
-
-fn look(game: &Game, car: Handle, pose: &Pose, way: Way, rest: &[V3]) -> Vec<Hit> {
+fn look<W: World>(game: &W, car: Handle, pose: &Pose, way: Way, rest: &[V3]) -> Vec<Hit> {
     let (left, right) = Way::span(rest, way.across);
     let (_, front) = Way::span(rest, way.d);
     let (low, top) = Way::span(rest, [0.0, 0.0, 1.0]);
@@ -127,32 +234,33 @@ fn look(game: &Game, car: Handle, pose: &Pose, way: Way, rest: &[V3]) -> Vec<Hit
     hits
 }
 
-fn start(game: &Game, car: Handle, cage: &Cage, pose: &Pose, before: V3, now: V3, held: Option<Vec<V3>>) -> Option<Crash> {
+/// `base`: the body's points to fold from; none = this hit does not fold.
+#[allow(clippy::too_many_arguments)]
+fn start<W: World>(game: &W, car: Handle, cage: &Cage, pose: &Pose, before: V3, now: V3, base: Option<Vec<V3>>, who: &'static str) -> Option<Crash> {
     let lost: V3 = std::array::from_fn(|i| before[i] - now[i]);
     // where the car was pushed from; early on it has hardly slowed, then its own way counts
     let l = if flat(pose.local(lost)) > 0.35 * flat(pose.local(before)) { lost } else { before };
     let l = pose.local(l);
     let way = Way::new(l[0], l[1])?;
-    // the game lets go of a fold that is not held, so go on from the held one
-    let base = held.or_else(|| game.points(cage.live, cage.rest.len()))?;
-    let hits = look(game, car, pose, way, &cage.rest);
-    let (a, b) = hits.iter().fold((9.0_f32, -9.0_f32), |(a, b), h| (a.min(h.side), b.max(h.side)));
-    log(game.host,
-        &format!(
-            "hit: {:.0} mph before, way {:.2} {:.2}, {} of the rays hit, from {a:.2} to {b:.2} m, {} points",
-            flat(before) * MPH, way.d[0], way.d[1], hits.len(), base.len()
-        ),
-    );
     let w: V3 = std::array::from_fn(|k| pose.axes[0][k] * way.d[0] + pose.axes[1][k] * way.d[1]);
     // level, so holding the car never lifts or tips it
     let ahead = Way::new(w[0], w[1])?.d;
-    Some(Crash { way, before, base, hits, lost: 0.0, age: 0.0, wrecked: false, told: false, drift: 0.0, ahead, want: Vec::new() })
+    let folds = base.is_some();
+    let struck = flat(now) > flat(before);
+    let hits = if folds { look(game, car, pose, way, &cage.rest) } else { Vec::new() };
+    let base = base.unwrap_or_default();
+    let (a, b) = hits.iter().fold((9.0_f32, -9.0_f32), |(a, b), h| (a.min(h.side), b.max(h.side)));
+    game.log(&format!(
+        "{who}hit: {:.0} mph before, way {:.2} {:.2}, {} of the rays hit, from {a:.2} to {b:.2} m, {} points",
+        flat(before) * MPH, way.d[0], way.d[1], hits.len(), base.len()
+    ));
+    Some(Crash { way, before, base, hits, lost: 0.0, age: 0.0, wrecked: false, told: false, folds, struck, who, drift: 0.0, ahead, want: Vec::new() })
 }
 
 /// A car that was really stopped goes on into the obstacle as far as it folds, and stays
 /// there. No car leaves a crash faster than it came: buried in a pole at 100 mph, the game
 /// throws it across the block otherwise.
-fn settle(game: &Game, car: Handle, crash: &Crash, now: V3, deep: f32) {
+fn settle<W: World>(game: &W, car: Handle, crash: &Crash, now: V3, deep: f32) {
     let want = hold(crash, now, deep);
     if (0..3).any(|k| (want[k] - now[k]).abs() > 0.01) {
         game.set_velocity(car, want);
@@ -165,49 +273,117 @@ impl Fold {
         *self = Self { known: self.known, ..Self::default() };
     }
 
-    pub fn frame(&mut self, game: &Game, r: &Rules, dt: f32) {
+    /// `dt` is game time: while it stands still the hit waits too.
+    pub fn frame<W: World>(&mut self, game: &W, r: &Rules, dt: f32) {
+        if dt <= 0.0 {
+            return;
+        }
         let s = self;
         let known = *s.known.get_or_insert_with(|| {
             let k = game.can_fold();
             if !k {
-                log(game.host, "this game build is not 1.0.2.1: cars don't fold around what they hit");
+                game.log("this game build is not 1.0.2.1: cars don't fold around what they hit");
             }
             k
         });
-        let car = Some(game.vehicle_using(game.player())).filter(|h| known && *h != NONE);
+        let car = Some(game.car()).filter(|h| *h != NONE);
         if car != s.car {
             s.car = car;
-            s.past.clear();
-            s.crash = None;
-            s.wreck_in = None;
+            s.boat = (car.is_some() && game.in_boat()).then(Boat::default);
+            s.body = Body::default();
         }
         let Some(car) = car else { return };
-        if let Some(left) = &mut s.wreck_in {
+        s.body.wreck(game, car, dt);
+        let Some(now) = game.velocity(car) else { return };
+        if let Some(boat) = &mut s.boat {
+            if let Some(mph) = r.boat_mph
+                && boat.frame(game, car, now, mph, dt)
+            {
+                s.body.wreck_in = Some(WRECK_AFTER);
+            }
+            return;
+        }
+        if known {
+            s.body.step(game, car, now, r, true, true, dt);
+        }
+    }
+
+    /// The same for `near`, the cars around the player's. `r` is `None` when they are to be left alone.
+    pub fn others<W: World>(&mut self, game: &W, near: &[Handle], r: Option<&Rules>, dt: f32) {
+        let Some(r) = r.filter(|_| self.known == Some(true)) else {
+            self.others.clear();
+            return;
+        };
+        if dt <= 0.0 {
+            return;
+        }
+        let mine = self.car;
+        self.others.retain(|(h, b)| Some(*h) != mine && (b.busy() || near.contains(h)));
+        for h in near {
+            if Some(*h) != mine && !self.others.iter().any(|(o, _)| o == h) {
+                self.others.push((*h, Body::default()));
+            }
+        }
+        let mut folding = self.others.iter().filter(|(_, b)| b.crash.is_some()).count();
+        for (h, body) in &mut self.others {
+            body.wreck(game, *h, dt);
+            let Some(now) = game.velocity(*h) else {
+                *body = Body::default();
+                continue;
+            };
+            let was = body.crash.is_some();
+            body.step(game, *h, now, r, false, was || folding < MOST_OTHERS, dt);
+            folding += usize::from(!was && body.crash.is_some());
+        }
+    }
+}
+
+impl Body {
+    fn busy(&self) -> bool {
+        self.crash.is_some() || self.wreck_in.is_some()
+    }
+
+    /// Kills the engine once its time is up.
+    fn wreck<W: World>(&mut self, game: &W, car: Handle, dt: f32) {
+        if let Some(left) = &mut self.wreck_in {
             *left -= dt;
             if *left <= 0.0 {
-                s.wreck_in = None;
+                self.wreck_in = None;
                 if game.engine_health(car).is_none_or(|h| h > 0.0) {
                     game.kill_engine(car);
                 }
             }
         }
-        let Some(now) = game.velocity(car) else { return };
-        let before = s.past.iter().copied().max_by(|a, b| flat(*a).total_cmp(&flat(*b))).unwrap_or(now);
-        let slowed = flat(std::array::from_fn(|k| before[k] - now[k])) > 1.5;
-        // the body is only looked up around a hit
+    }
+
+    /// `mine`: the player's car, which is also held in place. `room`: whether a new hit may start.
+    #[allow(clippy::too_many_arguments)]
+    fn step<W: World>(&mut self, game: &W, car: Handle, now: V3, r: &Rules, mine: bool, room: bool, dt: f32) {
+        let s = self;
+        let off = |v: &V3| flat(std::array::from_fn(|k| v[k] - now[k]));
+        // a parked car that is rammed was slowest before the hit, not fastest
+        let rank = |v: &V3| if mine { flat(*v) } else { off(v) };
+        let before = s.past.iter().copied().max_by(|a, b| rank(a).total_cmp(&rank(b))).unwrap_or(now);
+        let slowed = room && off(&before) > 1.5;
+        // two alike cars share a hit, so a rammed one only gets half the speed it was hit with
+        let came = if mine { flat(before) } else { flat(before).max(2.0 * off(&before)) } * MPH;
+        let folds = r.fold.is_some_and(|f| came >= f.from_mph);
+        // the body is only looked up around a hit; the game wakes it for nothing else
         let cage = if slowed || s.crash.is_some() { game.cage(car) } else { None };
         if let Some(cage) = &cage
             && slowed
             // something else right behind the first thing counts as a new hit
             && s.crash.as_ref().is_none_or(|c| c.age > MEASURE && !c.stopped() && s.past.iter().map(|v| dot(*v, c.ahead)).fold(0.0, f32::max) - dot(now, c.ahead).max(0.0) > 3.0)
-            && flat(before) * MPH >= r.from_mph
+            && (folds || r.wreck_mph.is_some_and(|mph| came >= mph))
             && let Some(pose) = game.pose(car)
         {
-            let held = s.crash.take().filter(|c| c.want.len() == cage.rest.len()).map(|c| {
-                log(game.host, &format!("again after {:.2} s: lost {:.0} mph", c.age, c.lost * MPH));
+            let held = s.crash.take().filter(|c| c.folds && c.want.len() == cage.rest.len()).map(|c| {
+                game.log(&format!("again after {:.2} s: lost {:.0} mph", c.age, c.lost * MPH));
                 c.want
             });
-            s.crash = start(game, car, cage, &pose, before, now, held);
+            // the game lets go of a fold that is not held, so go on from the held one
+            let base = if folds { held.or_else(|| game.points(cage.live, cage.rest.len())) } else { None };
+            s.crash = start(game, car, cage, &pose, before, now, base, if mine { "" } else { "another car: " });
             s.past.clear();
         }
         if s.past.len() >= PAST {
@@ -218,47 +394,63 @@ impl Fold {
         crash.age += dt;
         if crash.age <= MEASURE {
             let lost: V3 = std::array::from_fn(|k| crash.before[k] - now[k]);
-            crash.lost = crash.lost.max(flat(lost).min(flat(crash.before)));
+            let most = if crash.struck { f32::MAX } else { flat(crash.before) };
+            crash.lost = crash.lost.max(flat(lost).min(most));
         }
-        if !crash.wrecked && r.wreck_mph.is_some_and(|mph| crash.impact() * MPH >= mph) {
+        // only what the hit really took counts here, not the fold's estimate
+        if !crash.wrecked && r.wreck_mph.is_some_and(|mph| crash.lost * MPH >= mph) {
             crash.wrecked = true;
             s.wreck_in = Some(WRECK_AFTER);
             game.smash_window(car, 6);
-            log(game.host, &format!("wrecked at {:.0} mph", crash.impact() * MPH));
+            game.log(&format!("{}wrecked: lost {:.0} mph", crash.who, crash.lost * MPH));
         }
-        let deep = depth(crash.impact(), r.depth, r.reach.most);
-        settle(game, car, crash, now, deep);
-        let Some(cage) = cage.filter(|g| g.rest.len() == crash.base.len()) else {
+        let fold = r.fold.filter(|_| crash.folds);
+        let deep = fold.map_or(0.0, |f| depth(crash.impact(), f.depth, f.reach.most));
+        if fold.is_some() && mine {
+            settle(game, car, crash, now, deep);
+        }
+        let Some(cage) = cage.filter(|g| !crash.folds || g.rest.len() == crash.base.len()) else {
             if crash.age < CALM {
                 return;
             }
-            log(game.host,
-                &format!("done after {:.2} s: lost {:.0} mph, game moved my points by up to {:.3} m", crash.age, crash.lost * MPH, crash.drift),
-            );
+            let engine = game.engine_health(car).unwrap_or(-0.01) * 100.0;
+            game.log(&format!(
+                "{}done after {:.2} s: lost {:.0} mph, game moved my points by up to {:.3} m, engine {engine:.0}%",
+                crash.who, crash.age, crash.lost * MPH, crash.drift
+            ));
             s.crash = None;
             return;
         };
+        let Some(fold) = fold else { return };
         if crash.hits.is_empty() || deep <= 0.0 {
             return;
         }
+        // nothing is written over data that does not look like this body's points
+        let Some(live) = game.points(cage.live, crash.base.len()) else {
+            game.log("the body's points stopped making sense: this fold ends here");
+            crash.folds = false;
+            return;
+        };
         let part = (crash.age / FOLD).min(1.0);
-        let moves = plan(&crash.base, &cage.rest, crash.way, &crash.hits, deep, r.reach);
+        let moves = plan(&crash.base, &cage.rest, crash.way, &crash.hits, deep, fold.reach);
         let want: Vec<V3> = crash.base.iter().zip(&moves).map(|(p, m)| std::array::from_fn(|k| p[k] + m[k] * part)).collect();
-        if part >= 1.0 && !crash.told {
-            crash.told = true;
-            let n = moves.iter().filter(|m| dot(**m, **m) > 0.02 * 0.02).count();
-            let far = moves.iter().map(|m| -dot(*m, crash.way.d)).fold(0.0, f32::max);
-            log(game.host, &format!("folded {far:.2} m, {n} of {} points moved", moves.len()));
-        }
-        if part >= 1.0
-            && let Some(live) = game.points(cage.live, want.len())
-        {
+        if part >= 1.0 {
+            if !crash.told {
+                crash.told = true;
+                let n = moves.iter().filter(|m| dot(**m, **m) > 0.02 * 0.02).count();
+                let far = moves.iter().map(|m| -dot(*m, crash.way.d)).fold(0.0, f32::max);
+                game.log(&format!("{}folded {far:.2} m, {n} of {} points moved", crash.who, moves.len()));
+            }
             for (a, b) in live.iter().zip(&want) {
                 let off = (0..3).map(|k| (a[k] - b[k]).powi(2)).sum::<f32>().sqrt();
                 crash.drift = crash.drift.max(off);
             }
         }
-        game.write_points(cage.live, &want);
+        if !game.write_points(cage.live, &want) {
+            game.log("the body's points could not be written: this fold ends here");
+            crash.folds = false;
+            return;
+        }
         crash.want = want;
     }
 }
@@ -277,6 +469,9 @@ mod tests {
             age,
             wrecked: false,
             told: false,
+            folds: true,
+            struck: false,
+            who: "",
             drift: 0.0,
             ahead: [0.0, 1.0, 0.0],
             want: Vec::new(),
@@ -299,5 +494,161 @@ mod tests {
     fn it_can_back_out_later() {
         let v = hold(&crash([0.0, 20.0, 0.0], 20.0, 1.0), [0.0, -3.0, 0.0], 0.5);
         assert!((v[1] + 3.0).abs() < 0.01);
+    }
+
+    use crate::testing::Stand;
+
+    fn rules() -> Rules {
+        Rules {
+            fold: Some(Folding { depth: 1.0, reach: Reach { area: 1.0, most: 0.3 }, from_mph: 12.0 }),
+            wreck_mph: Some(60.0),
+            boat_mph: Some(50.0),
+        }
+    }
+
+    /// Drives straight at `from` mph, hits something that leaves `to` mph, and goes on for `ticks`.
+    fn hit(fold: &mut Fold, g: &Stand, r: &Rules, from: f32, to: f32, ticks: u32) {
+        g.go([0.0, from / MPH, 0.0]);
+        for _ in 0..8 {
+            fold.frame(g, r, 1.0 / 60.0);
+        }
+        g.go([0.0, to / MPH, 0.0]);
+        for _ in 0..ticks {
+            fold.frame(g, r, 1.0 / 60.0);
+            // the obstacle holds whatever the fold presses in
+            g.go([0.0, to / MPH, 0.0]);
+        }
+    }
+
+    #[test]
+    fn only_the_speed_really_lost_wrecks_the_engine() {
+        for (from, to, wrecked) in [(65.0, 24.0, false), (65.0, 0.0, true), (59.0, 0.0, false), (100.0, 35.0, true)] {
+            let (g, mut f) = (Stand::default(), Fold::default());
+            hit(&mut f, &g, &rules(), from, to, 120);
+            assert_eq!(g.killed.get() > 0, wrecked, "{from} to {to} mph");
+            assert!(g.writes.get() > 0, "{from} to {to} mph folds the nose");
+        }
+    }
+
+    #[test]
+    fn the_engine_dies_a_second_after_the_hit() {
+        let (g, mut f) = (Stand::default(), Fold::default());
+        hit(&mut f, &g, &rules(), 65.0, 0.0, 50);
+        assert_eq!(g.killed.get(), 0);
+        for _ in 0..20 {
+            f.frame(&g, &rules(), 1.0 / 60.0);
+        }
+        assert_eq!(g.killed.get(), 1);
+    }
+
+    #[test]
+    fn unreadable_points_are_never_written_over() {
+        // from the start, during the fold, and once it is finished
+        for good in [0, 3, 30] {
+            let (g, mut f) = (Stand::default(), Fold::default());
+            hit(&mut f, &g, &rules(), 40.0, 0.0, good);
+            let before = g.writes.get();
+            g.garbage.set(true);
+            for _ in 0..40 {
+                f.frame(&g, &rules(), 1.0 / 60.0);
+            }
+            assert_eq!(g.writes.get(), before, "after {good} good ticks");
+            g.garbage.set(false);
+            for _ in 0..20 {
+                f.frame(&g, &rules(), 1.0 / 60.0);
+            }
+            assert!(good == 0 || g.writes.get() == before, "an ended fold stays ended");
+        }
+    }
+
+    #[test]
+    fn a_paused_game_holds_the_hit_where_it_was() {
+        let (g, mut f, mut clock, mut ms) = (Stand::default(), Fold::default(), crate::wear::Clock::default(), 1_000);
+        let mut run = |ticks: u32, moves: bool| {
+            for _ in 0..ticks {
+                ms += if moves { 16 } else { 0 };
+                f.frame(&g, &rules(), clock.step(Some(ms)));
+            }
+            (g.writes.get(), g.pushed.get(), g.killed.get())
+        };
+        g.go([0.0, 65.0 / MPH, 0.0]);
+        run(8, true);
+        g.go([0.0; 3]);
+        let hit = run(3, true);
+        assert!(hit.0 > 0);
+        assert_eq!(run(300, false), hit, "five seconds of pause");
+        assert_eq!(run(30, true).2, 0, "half a second after the pause");
+        assert_eq!(run(40, true).2, 1);
+    }
+
+    #[test]
+    fn a_failed_write_ends_the_fold() {
+        let (g, mut f) = (Stand::default(), Fold::default());
+        g.locked.set(true);
+        hit(&mut f, &g, &rules(), 40.0, 0.0, 60);
+        assert_eq!(g.writes.get(), 1);
+    }
+
+    #[test]
+    fn wrecking_and_folding_do_not_need_each_other() {
+        let (g, mut f) = (Stand::default(), Fold::default());
+        hit(&mut f, &g, &Rules { fold: None, ..rules() }, 65.0, 0.0, 120);
+        assert_eq!((g.killed.get(), g.writes.get(), g.pushed.get()), (1, 0, 0));
+        let (g, mut f) = (Stand::default(), Fold::default());
+        hit(&mut f, &g, &Rules { wreck_mph: None, ..rules() }, 65.0, 0.0, 120);
+        assert!(g.killed.get() == 0 && g.writes.get() > 0);
+        // "Folds from" does not hold back a lower wreck speed
+        let (g, mut f) = (Stand::default(), Fold::default());
+        let late = Folding { from_mph: 60.0, ..rules().fold.unwrap() };
+        hit(&mut f, &g, &Rules { fold: Some(late), wreck_mph: Some(30.0), ..rules() }, 40.0, 0.0, 120);
+        assert_eq!((g.killed.get(), g.writes.get()), (1, 0));
+    }
+
+    /// Another car at `from` mph that goes on at `to` mph after a hit.
+    fn other(g: &Stand, r: Option<&Rules>, from: f32, to: f32) {
+        let mut f = Fold { known: Some(true), car: Some([1, 1]), ..Fold::default() };
+        for (mph, ticks) in [(from, 10), (to, 120)] {
+            g.go([0.0, mph / MPH, 0.0]);
+            for _ in 0..ticks {
+                f.others(g, &[[1, 1], [2, 2]], r, 1.0 / 60.0);
+            }
+        }
+        assert!(f.others.iter().all(|(h, _)| *h == [2, 2]), "the player's own is not among them");
+    }
+
+    #[test]
+    fn other_cars_fold_and_keep_their_engine() {
+        for (from, to) in [(40.0, 0.0), (0.0, -30.0), (0.0, 7.0)] {
+            let g = Stand::default();
+            other(&g, Some(&rules()), from, to);
+            assert!(g.writes.get() > 0, "{from} to {to} mph");
+            assert_eq!((g.killed.get(), g.pushed.get()), (0, 0), "{from} to {to} mph");
+        }
+        let g = Stand::default();
+        other(&g, Some(&rules()), 70.0, 0.0);
+        assert_eq!(g.killed.get(), 1, "a really hard hit still kills it");
+        let g = Stand::default();
+        other(&g, None, 70.0, 0.0);
+        assert_eq!((g.killed.get(), g.writes.get()), (0, 0), "switched off");
+    }
+
+    #[test]
+    fn only_so_many_other_cars_fold_at_once() {
+        let g = Stand::default();
+        let near: Vec<Handle> = (2..30).map(|i| [i, i]).collect();
+        let mut f = Fold { known: Some(true), ..Fold::default() };
+        for mph in [40.0, 40.0, 40.0, 0.0, 0.0] {
+            g.go([0.0, mph / MPH, 0.0]);
+            f.others(&g, &near, Some(&rules()), 1.0 / 60.0);
+        }
+        assert_eq!(f.others.iter().filter(|(_, b)| b.crash.is_some()).count(), MOST_OTHERS);
+    }
+
+    #[test]
+    fn a_car_stopped_by_a_script_is_left_alone() {
+        let (g, mut f) = (Stand::default(), Fold::default());
+        g.asleep.set(true);
+        hit(&mut f, &g, &rules(), 80.0, 0.0, 120);
+        assert_eq!((g.killed.get(), g.writes.get()), (0, 0));
     }
 }

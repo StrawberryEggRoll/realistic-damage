@@ -3,6 +3,7 @@
 
 use std::sync::{Mutex, PoisonError};
 
+use crate::body::{HAS_ENTITY_COLLIDED_WITH_ANYTHING, IS_PED_IN_ANY_BOAT, SET_BOAT_SINKS_WHEN_WRECKED};
 use crate::wear::{HEAD, array_len, plausible};
 use pengvin_mod::{Host, LogLevel};
 
@@ -19,12 +20,13 @@ const ENABLE_VEHICLE_PART_BREAKING: u64 = 0x017A5FD5D6677F0C;
 const SET_VEHICLE_WHEELS_CAN_BREAK: u64 = 0xFD8A04887C6EC83B;
 const SET_VEHICLE_CAN_DEFORM_WHEELS: u64 = 0x62DC67671EB57C32;
 const GET_VEHICLE_ENGINE_HEALTH: u64 = 0xBC4DDF7E6F240053;
+const GET_VEHICLE_PART_GROUP_DAMAGE: u64 = 0x93C629215C54A852;
 const GET_IS_VEHICLE_ENGINE_RUNNING: u64 = 0xD33613CFE552CF8A;
 const GET_ENTITY_SPEED: u64 = 0x5ACC207E04945AEF;
 const SET_VEHICLE_PART_GROUP_DAMAGE: u64 = 0xAE3C5DD8D5A27CA5;
 const GET_GAME_TIMER: u64 = 0x582C0998B0981713;
 
-const ALL: [(&str, u64); 14] = [
+const ALL: [(&str, u64); 18] = [
     ("PLAYER_PED_ID", PLAYER_PED_ID),
     ("GET_VEHICLE_PED_IS_USING", GET_VEHICLE_PED_IS_USING),
     ("GET_PED_NEARBY_VEHICLES", GET_PED_NEARBY_VEHICLES),
@@ -39,6 +41,10 @@ const ALL: [(&str, u64); 14] = [
     ("GET_ENTITY_SPEED", GET_ENTITY_SPEED),
     ("SET_VEHICLE_PART_GROUP_DAMAGE", SET_VEHICLE_PART_GROUP_DAMAGE),
     ("GET_GAME_TIMER", GET_GAME_TIMER),
+    ("GET_VEHICLE_PART_GROUP_DAMAGE", GET_VEHICLE_PART_GROUP_DAMAGE),
+    ("IS_PED_IN_ANY_BOAT", IS_PED_IN_ANY_BOAT),
+    ("HAS_ENTITY_COLLIDED_WITH_ANYTHING", HAS_ENTITY_COLLIDED_WITH_ANYTHING),
+    ("SET_BOAT_SINKS_WHEN_WRECKED", SET_BOAT_SINKS_WHEN_WRECKED),
 ];
 
 /// The two lookups the deformation setter itself uses: handle -> entity (takes a pointer to the
@@ -76,6 +82,8 @@ impl Shared {
 
 /// The engine part group (the game's own engine-health natives use it).
 const ENGINE_PART: u64 = 0xC647B0E0;
+/// The body group: a boat's hull.
+const BODY_PART: u64 = 0x7570E9F7;
 
 /// Room for a native's out value; aligned and zeroed.
 #[repr(C, align(16))]
@@ -147,6 +155,13 @@ impl Game {
 
     pub fn engine_health(&self, h: Handle) -> Option<f32> {
         self.float(GET_VEHICLE_ENGINE_HEALTH, h)
+    }
+
+    /// 0 = whole, 1 = gone. (The body's health runs from 1 to 0.2, or higher with armour.)
+    pub fn body_damage(&self, h: Handle) -> Option<f32> {
+        self.call::<1>(GET_VEHICLE_PART_GROUP_DAMAGE, &[h[0], h[1], BODY_PART])
+            .map(|r| f32::from_bits(r[0] as u32))
+            .filter(|v| v.is_finite())
     }
 
     pub fn engine_running(&self, h: Handle) -> bool {
@@ -239,6 +254,10 @@ impl Game {
         self.run(SET_VEHICLE_PART_GROUP_DAMAGE, &[h[0], h[1], ENGINE_PART, f(amount), 1, 1, 0, 0, 0]);
     }
 
+    pub fn add_body_damage(&self, h: Handle, amount: f32) {
+        self.run(SET_VEHICLE_PART_GROUP_DAMAGE, &[h[0], h[1], BODY_PART, f(amount), 1, 1, 0, 0, 0]);
+    }
+
     /// Exactly full damage; going past it is what sets an engine on fire.
     pub fn kill_engine(&self, h: Handle) {
         self.run(SET_VEHICLE_PART_GROUP_DAMAGE, &[h[0], h[1], ENGINE_PART, f(1.0), 1, 0, 0, 0, 0]);
@@ -264,7 +283,9 @@ impl Game {
         if data.is_empty() || !memory.read(at as usize + HEAD, &mut data) {
             return Vec::new();
         }
-        data.chunks_exact(16)
+        data.as_chunks::<16>()
+            .0
+            .iter()
             .map(|c| {
                 let (mut a, mut b) = ([0; 8], [0; 8]);
                 a.copy_from_slice(&c[..8]);

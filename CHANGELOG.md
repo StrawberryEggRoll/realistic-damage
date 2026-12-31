@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.2.0 (2026-12-31)
+
+- **Boats take damage too.** Ramming something hurts the hull and the engine of the boat you're in, and hits add up. Losing 40 mph in one hit sinks it. The speed is adjustable, and boats have their own switch.
+- **Other cars fold too**, where they are hit and around what they hit. Their engine keeps running unless one hit takes 60 mph off them.
+- Changed: other cars' damaged engines no longer wear down slowly, so traffic doesn't die off after a crash. A switch brings it back.
+- **New settings menu.** It shows only what applies, and other cars have a page of their own with a switch for each part and their own sliders. Prefer every setting on PengVIn's page? Set **Settings menu** to Compatible. Your settings carry over.
+- Fixed: damaged engines died about five times faster than the settings say.
+- Fixed: "Hard hits wreck your car" goes by the speed you really lose. A hit that only slowed you down could kill the engine.
+- Fixed: "Hard hits wreck your car" works with folding switched off too, and "Folds from" no longer holds it back.
+- Fixed: a car you just got out of could keep its softer bodywork after you switched off "Change other cars too", or when it belongs to a mission.
+- Fixed: some parked cars were softened twice, so they crumpled far more than set.
+- Fixed: a crash waits while the game is paused.
+- Safer: the car's body data is checked before every change, and folding stops if it doesn't look right.
+
 ## 1.1.0 (2026-12-30)
 
 - **Your car folds around what it hits.** A pole leaves a deep notch in the nose, a wall flattens the whole front, and the shape stays. **Fold depth**, **Fold area** (how much of the body one hit bends), **Deepest fold** and the speed it starts at are adjustable, and it can be switched off.

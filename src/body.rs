@@ -10,6 +10,9 @@ const SET_ENTITY_VELOCITY: u64 = 0x91692E90E3664484;
 const RAY: u64 = 0x5CE1AA79C886F927;
 const RAY_RESULT: u64 = 0xAEF704E212175383;
 const SMASH_VEHICLE_WINDOW: u64 = 0x6E20D1C36CF323AE;
+pub const IS_PED_IN_ANY_BOAT: u64 = 0xF73BB8B4588F1292;
+pub const HAS_ENTITY_COLLIDED_WITH_ANYTHING: u64 = 0x38B06F0020E78AE1;
+pub const SET_BOAT_SINKS_WHEN_WRECKED: u64 = 0x5FEE15E29D592CE8;
 const FRAG_FN: usize = 0x4E98AB0;
 const HEADS: [(usize, [u8; 8]); 3] = [
     (ENTITY_FN, [0x56, 0x48, 0x83, 0xEC, 0x20, 0xE8, 0x76, 0x22]),
@@ -20,6 +23,16 @@ const MAX_POINTS: usize = 1024;
 
 #[repr(C, align(16))]
 struct A16([u64; 2]);
+
+/// `base + offset`, unless the base is null or the sum runs over.
+fn within(base: usize, offset: usize) -> Option<usize> {
+    if base == 0 { None } else { base.checked_add(offset) }
+}
+
+/// The same for entry `index` of a table with `size` bytes each.
+fn entry(offset: usize, index: usize, size: usize) -> Option<usize> {
+    index.checked_mul(size)?.checked_add(offset)
+}
 
 fn pack(v: V3) -> [u64; 2] {
     [f(v[0]) | f(v[1]) << 32, f(v[2])]
@@ -63,14 +76,19 @@ impl Game {
             })
     }
 
-    fn u64(&self, at: usize) -> Option<usize> {
-        let mut b = [0u8; 8];
-        self.host.memory().read(at, &mut b).then(|| u64::from_le_bytes(b) as usize)
+    fn read<const N: usize>(&self, at: Option<usize>) -> Option<[u8; N]> {
+        let mut b = [0u8; N];
+        self.host.memory().read(at?, &mut b).then_some(b)
     }
 
-    fn u32(&self, at: usize) -> Option<u32> {
-        let mut b = [0u8; 4];
-        self.host.memory().read(at, &mut b).then(|| u32::from_le_bytes(b))
+    /// The pointer kept at `base + offset`; a null one is none.
+    fn ptr(&self, base: usize, offset: usize) -> Option<usize> {
+        let p = u64::from_le_bytes(self.read(within(base, offset))?) as usize;
+        (p != 0).then_some(p)
+    }
+
+    fn u32(&self, base: usize, offset: usize) -> Option<u32> {
+        self.read(within(base, offset)).map(u32::from_le_bytes)
     }
 
     pub fn velocity(&self, h: Handle) -> Option<V3> {
@@ -108,50 +126,53 @@ impl Game {
         if entity == 0 {
             return None;
         }
-        let id = self.u32(entity + ENTITY_ID)?;
+        let id = self.u32(entity, ENTITY_ID)?;
         // SAFETY: as above.
         let c01 = unsafe { m.call_win64(base + DAMAGE_FN, &[u64::from(id)]) }.ok()? as usize;
         if c01 == 0 {
             return None;
         }
-        let owner = self.u64(c01 + 8)?;
+        let owner = self.ptr(c01, 8)?;
         // SAFETY: as above.
         let frag = unsafe { m.call_win64(base + FRAG_FN, &[owner as u64]) }.ok()? as usize;
         if frag == 0 {
             return None;
         }
-        self.u64(frag + 0xE0).filter(|d| *d != 0)
+        self.ptr(frag, 0xE0)
     }
 
     /// The car's cage while a hit keeps it awake.
     pub fn cage(&self, h: Handle) -> Option<Cage> {
         let dent = self.dent(h)?;
-        let w = self.u64(dent + 0x18).filter(|w| *w != 0)?;
-        let item = self.u32(self.u64(dent + 0x38)?)?;
+        let w = self.ptr(dent, 0x18)?;
+        let item = self.u32(self.ptr(dent, 0x38)?, 0)?;
         if item & 0x100 == 0 {
             return None; // not a part that bends
         }
-        let id = self.u32(self.u64(dent + 0x48)? + (item & 0xFF) as usize * 0x260 + 0xC)?;
-        let ids = self.u64(self.u64(w + 0x2F8)? + 8)?;
-        let slot = self.u32(ids + (id >> 16) as usize * 8)? >> 16;
-        let body = self.u64(self.u64(w + 0x108)? + slot as usize * 8)?;
-        let count = self.u32(body + 0x24)? as usize;
+        let id = self.u32(self.ptr(dent, 0x48)?, entry(0xC, (item & 0xFF) as usize, 0x260)?)?;
+        let ids = self.ptr(self.ptr(w, 0x2F8)?, 8)?;
+        let slot = self.u32(ids, entry(0, (id >> 16) as usize, 8)?)? >> 16;
+        let body = self.ptr(self.ptr(w, 0x108)?, entry(0, slot as usize, 8)?)?;
+        let count = self.u32(body, 0x24)? as usize;
         if !(8..=MAX_POINTS).contains(&count) {
             return None;
         }
-        let first = self.u32(body + 0x38)? as usize;
-        let rest = self.points(self.u64(self.u64(body + 0x18)?)?, count)?;
-        let live = self.u64(w + 0x150)? + first * 16;
+        let first = self.u32(body, 0x38)? as usize;
+        let rest = self.points(self.ptr(self.ptr(body, 0x18)?, 0)?, count)?;
+        let live = within(self.ptr(w, 0x150)?, entry(0, first, 16)?)?;
         Some(Cage { live, rest })
     }
 
+    /// `count` points from `at`, if all of them can be read and make sense.
     pub fn points(&self, at: usize, count: usize) -> Option<Vec<V3>> {
         let mut b = vec![0u8; count * 16];
         if !self.host.memory().read(at, &mut b) {
             return None;
         }
         let v: Vec<V3> = b
-            .chunks_exact(16)
+            .as_chunks::<16>()
+            .0
+            .iter()
             .map(|c| std::array::from_fn(|i| f32::from_le_bytes([c[i * 4], c[i * 4 + 1], c[i * 4 + 2], c[i * 4 + 3]])))
             .collect();
         v.iter().flatten().all(|x| x.is_finite() && x.abs() < 50.0).then_some(v)
@@ -164,7 +185,8 @@ impl Game {
                 b.extend(v.to_le_bytes());
             }
         }
-        // SAFETY: `at` is the live point array of a cage looked up in this same tick.
+        // SAFETY: `at` is the live point array of a cage looked up in this same tick, and as many
+        // points were just read from it.
         unsafe { self.host.memory().write(at, &b) }
     }
 
@@ -193,7 +215,37 @@ impl Game {
         (state == 2 && hit[0] & 0xFF != 0).then(|| unpack(end)).flatten()
     }
 
+    /// Whether the player sits in a boat (jet skis count).
+    pub fn in_boat(&self) -> bool {
+        let ped = self.player();
+        self.call::<1>(IS_PED_IN_ANY_BOAT, &ped).is_some_and(|r| r[0] & 0xFF != 0)
+    }
+
+    pub fn collided(&self, h: Handle) -> bool {
+        self.call::<1>(HAS_ENTITY_COLLIDED_WITH_ANYTHING, &h).is_some_and(|r| r[0] & 0xFF != 0)
+    }
+
+    /// The game floods and sinks a boat with this set once its engine is dead.
+    pub fn sinks_when_wrecked(&self, h: Handle) {
+        self.call::<1>(SET_BOAT_SINKS_WHEN_WRECKED, &[h[0], h[1], 1]);
+    }
+
     pub fn smash_window(&self, h: Handle, which: u64) {
         self.call::<1>(SMASH_VEHICLE_WINDOW, &[h[0], h[1], which]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn null_and_overflowing_addresses_are_refused() {
+        assert_eq!(within(0, 0x18), None);
+        assert_eq!(within(usize::MAX - 4, 8), None);
+        assert_eq!(within(0x1000, 0x18), Some(0x1018));
+        assert_eq!(entry(0xC, 3, 0x260), Some(0x72C));
+        assert_eq!(entry(1, usize::MAX, 1), None);
+        assert_eq!(entry(0, usize::MAX, 16), None);
     }
 }
