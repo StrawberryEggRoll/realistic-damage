@@ -1,5 +1,5 @@
 name = "Realistic Damage"
-version = "1.3.0"
+version = "1.3.1"
 author = "StrawberryEggRoll (based on LoronsoDev's RealisticDamage)"
 description = "Cars crumple more and fold around what they hit, parts and wheels break off, and badly damaged engines keep failing until they die."
 library = "librealistic_damage.so"

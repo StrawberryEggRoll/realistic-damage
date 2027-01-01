@@ -67,7 +67,7 @@ pub static FIELDS: [Field; 35] = [
     Field { key: "fold_most", label: "Deepest fold (% of the car)", help: "However hard the hit, it stops here.", kind: Kind::Num(10.0, 40.0, 5.0, "%"), default: 30.0 },
     Field { key: "fold_from", label: "Folds from", help: "Slower hits stay as the game does them.", kind: Kind::Num(5.0, 60.0, 1.0, " mph"), default: 12.0 },
     Field { key: "wreck", label: "Hard hits wreck your car", help: "The engine dies right away. Works without folding too.", kind: Kind::Bool, default: 1.0 },
-    Field { key: "wreck_mph", label: "Wreck speed", help: "Speed lost in one hit that kills the engine.", kind: Kind::Num(10.0, 200.0, 5.0, " mph"), default: 60.0 },
+    Field { key: "wreck_mph", label: "Wreck speed", help: "Speed lost in one crash that kills the engine.", kind: Kind::Num(10.0, 200.0, 5.0, " mph"), default: 60.0 },
     Field { key: "parts", label: "Parts break off", help: "Bumpers, doors and bonnets come off where your car is hit. Off: only what the game itself takes off.", kind: Kind::Bool, default: 1.0 },
     Field { key: "wheels", label: "Wheels can break", help: "Wheels can break off on heavy hits. Off: they stay on.", kind: Kind::Bool, default: 1.0 },
     Field { key: "engine", label: "Damaged engine keeps failing", help: "A badly damaged engine wears down while it runs, until it dies.", kind: Kind::Bool, default: 1.0 },

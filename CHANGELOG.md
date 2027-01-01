@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.3.1 (2027-01-01)
+
+- Fixed: slowing down in two quick steps could count some of the speed twice and kill your engine.
+- Fixed: hits right after each other now add up towards "Hard hits wreck your car" with folding and breaking parts switched off too.
+- Fixed: hits in a row no longer add up for other cars. Their engine only dies when one hit takes 60 mph off them, as described.
+- Fixed: soft cars could fold further than "Deepest fold" allows.
+- Fixed: a car you rammed could fold again when your own car hit something else right after.
+
 ## 1.3.0 (2027-01-01)
 
 - **Cars you ram fold as hard as yours.** A car that is pushed away loses little speed itself, so it used to show hardly a dent.

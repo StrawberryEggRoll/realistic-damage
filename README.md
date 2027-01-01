@@ -81,7 +81,7 @@ Pause → PengVIn → Mods → Realistic Damage. The menu shows only what applie
 | Other cars lose parts | on / off, as for your car |
 | Other cars lose wheels | on / off. Off, they stay on |
 | Hard hits wreck other cars | on / off |
-| Other cars wreck speed (mph) | 10 to 200, default **60**: the speed really lost in one crash |
+| Other cars wreck speed (mph) | 10 to 200, default **60**: the speed really lost in one hit |
 | Their damaged engines keep failing | on / off, default **off**, so traffic doesn't slowly die after a crash |
 | Mission cars too | on / off, default **off** |
 

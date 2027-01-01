@@ -84,6 +84,19 @@ pub struct Reach {
     pub most: f32,
 }
 
+impl Reach {
+    /// The deepest fold along `way` in metres, counted from the undamaged shape `rest`.
+    fn limit(&self, rest: &[V3], way: Way) -> f32 {
+        let (lo, hi) = Way::span(rest, way.d);
+        self.most * (hi - lo).min(5.0)
+    }
+}
+
+/// How far a point that started at `r` was already pushed in.
+fn moved(p: &V3, r: &V3, way: Way) -> f32 {
+    dot(*r, way.d) - dot(*p, way.d)
+}
+
 /// Metres of fold for a hit that took `lost` m/s.
 pub fn depth(lost: f32, scale: f32, most: f32) -> f32 {
     ((lost - 2.0).max(0.0) * 0.035 * scale).min(5.0 * most + 0.1)
@@ -97,7 +110,7 @@ pub fn plan(points: &[V3], rest: &[V3], way: Way, hits: &[Hit], depth: f32, reac
         return none;
     }
     let (lo, hi) = Way::span(rest, way.d);
-    let limit = reach.most * (hi - lo).min(5.0);
+    let limit = reach.limit(rest, way);
     let depth = depth.min(limit);
     let (zlo, zhi) = Way::span(rest, [0.0, 0.0, 1.0]);
     let gaps: Vec<f32> = hits.iter().map(|h| h.far - way.face(points, h.side)).collect();
@@ -123,8 +136,7 @@ pub fn plan(points: &[V3], rest: &[V3], way: Way, hits: &[Hit], depth: f32, reac
             let height = (p[2] - zlo) / (zhi - zlo).max(0.1);
             let up = if tall { 1.0 - 0.6 * smooth((height - 0.6) / 0.4) } else { 1.0 - smooth((height - 0.5) / 0.4) };
             // never past the limit, counted from the undamaged shape
-            let moved = dot(*r, way.d) - dot(*p, way.d);
-            let push = (push * along * up).min((limit - moved).max(0.0));
+            let push = (push * along * up).min((limit - moved(p, r, way)).max(0.0));
             // what the pole does not reach is pulled in towards it
             let middle = nearest(hits, &gaps, first, side);
             let off = middle - side;
@@ -170,13 +182,19 @@ impl Give {
         Some(Self { share, blocks: blocks.iter().map(|b| b.0).collect() })
     }
 
-    /// Soft blocks go further and stiff ones less far, but nothing is pushed through a block that stays.
-    pub fn apply(&self, moves: &mut [V3], points: &[V3], rest: &[V3], way: Way) {
-        if moves.len() != self.share.len() {
+    /// Soft blocks go further and stiff ones less far, but never past the deepest fold, and nothing is
+    /// pushed through a block that stays.
+    pub fn apply(&self, moves: &mut [V3], points: &[V3], rest: &[V3], way: Way, reach: Reach) {
+        if [moves.len(), points.len(), rest.len()] != [self.share.len(); 3] {
             return;
         }
-        for (m, s) in moves.iter_mut().zip(&self.share) {
+        let limit = reach.limit(rest, way);
+        for ((m, s), (p, r)) in moves.iter_mut().zip(&self.share).zip(points.iter().zip(rest)) {
             *m = m.map(|x| x * s);
+            let over = -dot(*m, way.d) - (limit - moved(p, r, way)).max(0.0);
+            if over > 0.0 {
+                (0..3).for_each(|k| m[k] += way.d[k] * over);
+            }
         }
         let along = |v: &V3| dot(*v, way.d);
         for _ in 0..6 {
@@ -305,6 +323,31 @@ mod tests {
     }
 
     #[test]
+    fn soft_blocks_stop_at_the_deepest_fold_too() {
+        let c = cage();
+        let way = Way::new(0.0, 20.0).unwrap();
+        let all: Vec<([u16; 8], f32)> = (0..2_u16)
+            .flat_map(|z| (0..5_u16).flat_map(move |y| (0..3_u16).map(move |x| z * 24 + y * 4 + x)))
+            .map(|o| ([o, o + 1, o + 4, o + 5, o + 24, o + 25, o + 28, o + 29], 1e7))
+            .collect();
+        let give = Give::new(&all, c.len()).unwrap();
+        for most in [0.1, 0.3] {
+            let reach = Reach { area: 1.0, most };
+            let limit = most * 5.0;
+            let mut now = c.clone();
+            for hit in 0..4 {
+                let wall = hits(-0.96, 0.96, way.face(&now, 0.0));
+                let mut m = plan(&now, &c, way, &wall, 2.0, reach);
+                give.apply(&mut m, &now, &c, way, reach);
+                now = now.iter().zip(&m).map(|(p, m)| std::array::from_fn(|k| p[k] + m[k])).collect();
+                let far = c.iter().zip(&now).map(|(r, p)| r[1] - p[1]).fold(0.0, f32::max);
+                assert!(far <= limit + 0.001, "{far} m after hit {hit}, at most {limit}");
+                assert!(far > 0.9 * limit, "{far} m after hit {hit} is too little");
+            }
+        }
+    }
+
+    #[test]
     fn a_bigger_area_moves_more_points_and_keeps_the_rows_in_order() {
         let c = cage();
         let way = Way::new(0.0, 20.0).unwrap();
@@ -347,7 +390,7 @@ mod tests {
         let way = Way::new(0.0, 20.0).unwrap();
         let usual = plan(&points, &points, way, &hits(-0.96, 0.96, 4.0), 1.5, USUAL);
         let mut m = usual.clone();
-        give.apply(&mut m, &points, &points, way);
+        give.apply(&mut m, &points, &points, way, USUAL);
         let gone = |m: &[V3], y: usize| (0..6).map(|i| -m[y * 6 + i][1]).fold(0.0, f32::max);
         assert!(gone(&usual, 5) > 0.1, "{}", gone(&usual, 5));
         for y in 3..=5 {
@@ -366,7 +409,7 @@ mod tests {
             let (p, l) = blocks(8, |_| k);
             let mut m = plan(&p, &p, way, &hits(-0.96, 0.96, 4.0), 0.4, USUAL);
             let before = gone(&m, 8);
-            Give::new(&l, p.len()).unwrap().apply(&mut m, &p, &p, way);
+            Give::new(&l, p.len()).unwrap().apply(&mut m, &p, &p, way, USUAL);
             assert!((gone(&m, 8) > before * 1.2) == more && (gone(&m, 8) < before * 0.7) != more, "{k}");
         }
     }
