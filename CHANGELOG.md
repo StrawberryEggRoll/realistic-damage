@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.0 (2027-01-01)
+
+- **Cars you ram fold as hard as yours.** A car that is pushed away loses little speed itself, so it used to show hardly a dent.
+- **Hits right after each other count as one crash.** Going through one thing into the next now adds up towards "Hard hits wreck your car".
+- **Each car bends in its own way.** A car can be stiffer or softer in some places, such as the cabin of the game's trucks. Stiff parts now stay straighter and soft parts fold further. Cars without such places fold as before.
+- The credits now say that the mod is based on LoronsoDev's RealisticDamage, because most of it is its own by now.
+
 ## 1.2.1 (2026-12-31)
 
 - **Parts come off where a car is hit.** Bumpers, doors and bonnets of your car and of other cars break off in hard hits. The switches for parts and wheels did nothing until now: you only saw what the game itself takes off. With the wheel switches off, the wheels now stay on.

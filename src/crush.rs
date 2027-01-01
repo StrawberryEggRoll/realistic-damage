@@ -139,6 +139,66 @@ pub fn plan(points: &[V3], rest: &[V3], way: Way, hits: &[Hit], depth: f32, reac
         .collect()
 }
 
+/// Blocks of a body that are softer or stiffer than usual.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Give {
+    /// For each point, how far it goes compared with a usual one.
+    share: Vec<f32>,
+    blocks: Vec<[u16; 8]>,
+}
+
+impl Give {
+    /// `blocks`: corners and stiffness. None if all are as usual, or if it makes no sense.
+    pub fn new(blocks: &[([u16; 8], f32)], points: usize) -> Option<Self> {
+        const USUAL: f32 = 1.514e7;
+        const NEVER: f32 = 1e12; // the game's own trucks have 1e20 around the cabin
+        if blocks.iter().any(|(c, k)| !(1e5..=1e21).contains(k) || c.iter().any(|&i| i as usize >= points))
+            || blocks.iter().all(|(_, k)| (k / USUAL - 1.0).abs() < 0.05)
+        {
+            return None;
+        }
+        let mut share = vec![(0.0_f32, 0.0_f32); points];
+        let mut still = vec![false; points];
+        for (corners, k) in blocks {
+            for &i in corners {
+                let s = &mut share[i as usize];
+                *s = (s.0 + (USUAL / k).powf(0.85).min(1.5), s.1 + 1.0);
+                still[i as usize] |= *k > NEVER;
+            }
+        }
+        let share = share.iter().zip(still).map(|(s, still)| if still { 0.0 } else if s.1 > 0.0 { s.0 / s.1 } else { 1.0 }).collect();
+        Some(Self { share, blocks: blocks.iter().map(|b| b.0).collect() })
+    }
+
+    /// Soft blocks go further and stiff ones less far, but nothing is pushed through a block that stays.
+    pub fn apply(&self, moves: &mut [V3], points: &[V3], rest: &[V3], way: Way) {
+        if moves.len() != self.share.len() {
+            return;
+        }
+        for (m, s) in moves.iter_mut().zip(&self.share) {
+            *m = m.map(|x| x * s);
+        }
+        let along = |v: &V3| dot(*v, way.d);
+        for _ in 0..6 {
+            for c in &self.blocks {
+                for (i, j) in (0..8).flat_map(|i| [1, 2, 4].map(|b| (i, i ^ b))) {
+                    let (front, back) = (c[i] as usize, c[j] as usize);
+                    let gap = along(&rest[front]) - along(&rest[back]);
+                    if gap <= 0.05 {
+                        continue;
+                    }
+                    let now = along(&points[front]) + along(&moves[front]) - along(&points[back]) - along(&moves[back]);
+                    // it may only take back what this hit would push
+                    let short = (0.25 * gap - now).min(-along(&moves[front]));
+                    if short > 0.0 {
+                        (0..3).for_each(|k| moves[front][k] += way.d[k] * short);
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// The touched spot closest to `side`.
 fn nearest(hits: &[Hit], gaps: &[f32], first: f32, side: f32) -> f32 {
     hits.iter()
@@ -260,6 +320,54 @@ mod tests {
                 assert!(rows.windows(2).all(|w| w[1] > w[0] + 0.1), "{area} {most}: {rows:?}");
             }
             assert!(m.iter().all(|v| -v[1] <= most * 5.0 + 0.01));
+        }
+    }
+
+    /// Two blocks wide, `n` long, half a metre each; corners as in the game: up, across, along.
+    fn blocks(n: usize, k: impl Fn(usize) -> f32) -> (Vec<V3>, Vec<([u16; 8], f32)>) {
+        let at = |x: usize, y: usize, z: usize| ((y * 3 + x) * 2 + z) as u16;
+        let points = (0..=n).flat_map(|y| (0..3).flat_map(move |x| (0..2).map(move |z| [x as f32 - 1.0, y as f32 * 0.5, z as f32]))).collect();
+        let list = (0..n).flat_map(|y| (0..2).map(move |x| (y, x))).map(|(y, x)| (std::array::from_fn(|b| at(x + (b >> 1 & 1), y + (b >> 2 & 1), b & 1)), k(y)));
+        (points, list.collect())
+    }
+
+    #[test]
+    fn usual_blocks_change_nothing_and_nonsense_is_ignored() {
+        let (points, list) = blocks(4, |_| 1.514e7);
+        assert_eq!(Give::new(&list, points.len()), None);
+        assert_eq!(Give::new(&blocks(4, |_| f32::NAN).1, points.len()), None);
+        assert_eq!(Give::new(&blocks(4, |_| 1e7).1, 5), None);
+    }
+
+    #[test]
+    fn a_stiff_cabin_stays_and_the_nose_stops_in_front_of_it() {
+        // eight rows to 4 m: the front three soft, the middle unbendable
+        let (points, list) = blocks(8, |y| if y > 4 { 1e7 } else if y > 2 { 1e20 } else { 1.514e7 });
+        let give = Give::new(&list, points.len()).unwrap();
+        let way = Way::new(0.0, 20.0).unwrap();
+        let usual = plan(&points, &points, way, &hits(-0.96, 0.96, 4.0), 1.5, USUAL);
+        let mut m = usual.clone();
+        give.apply(&mut m, &points, &points, way);
+        let gone = |m: &[V3], y: usize| (0..6).map(|i| -m[y * 6 + i][1]).fold(0.0, f32::max);
+        assert!(gone(&usual, 5) > 0.1, "{}", gone(&usual, 5));
+        for y in 3..=5 {
+            assert_eq!(gone(&m, y), 0.0);
+        }
+        assert!(gone(&m, 8) > 0.5, "{}", gone(&m, 8));
+        for c in &list {
+            for b in 0..4 {
+                let (back, front) = (c.0[b] as usize, c.0[b + 4] as usize);
+                let gap = points[front][1] + m[front][1] - points[back][1] - m[back][1];
+                assert!(gap > 0.11, "{gap}");
+            }
+        }
+        // stiffer blocks go less far, softer ones further
+        for (k, more) in [(3.162e7, false), (1e7, true)] {
+            let (p, l) = blocks(8, |_| k);
+            let mut m = plan(&p, &p, way, &hits(-0.96, 0.96, 4.0), 0.4, USUAL);
+            let before = gone(&m, 8);
+            Give::new(&l, p.len()).unwrap().apply(&mut m, &p, &p, way);
+            assert!((gone(&m, 8) > before * 1.2) == more && (gone(&m, 8) < before * 0.7) != more, "{k}");
         }
     }
 }

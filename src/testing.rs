@@ -124,7 +124,7 @@ impl World for Stand {
         Some(Pose { at: [0.0; 3], axes: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]] })
     }
     fn cage(&self, _: Handle) -> Option<Cage> {
-        (!self.asleep.get() && !self.boat.get()).then(|| Cage { live: 0x1000, rest: shape() })
+        (!self.asleep.get() && !self.boat.get()).then(|| Cage { live: 0x1000, rest: shape(), give: None })
     }
     fn points(&self, at: usize, count: usize) -> Option<Vec<V3>> {
         assert_eq!((at, count), (0x1000, shape().len()));

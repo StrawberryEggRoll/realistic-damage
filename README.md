@@ -1,11 +1,12 @@
 # Realistic Damage for PengVIn
 
-A native [PengVIn](https://app.radicle.xyz/nodes/seed.radicle.garden/rad:z2K8fticzSEZb5PF9YDFk2GHY3V3b) mod for the steely wheely automobiley (the car game): cars crumple, fold and break more like real ones. An unofficial port of LoronsoDev's RealisticDamage, with folding added.
+A native [PengVIn](https://app.radicle.xyz/nodes/seed.radicle.garden/rad:z2K8fticzSEZb5PF9YDFk2GHY3V3b) mod for the steely wheely automobiley (the car game): cars crumple, fold and break more like real ones. Based on LoronsoDev's RealisticDamage.
 
 - **More crumpling**: 2x for your car and 3x for the cars around you by default, each adjustable from 0.5x to 20x
 - **Your car folds around what it hits**: a pole leaves a deep notch in the nose, a wall flattens the whole front. The faster, the deeper: about 0.9 m at 60 mph. How deep and how much of the car bends is up to you
-- **Hard hits wreck your car**: losing 60 mph in one hit kills the engine
-- **Other cars fold too**, where they are hit and around what they hit. Their engine keeps running unless one hit takes 60 mph off them. You choose which parts of the mod other cars get, and how strong
+- **Hard hits wreck your car**: losing 60 mph in one crash kills the engine. Hits right after each other count as one crash
+- **Other cars fold too**, where they are hit and around what they hit. A car you ram folds as hard as yours does. Their engine keeps running unless one hit takes 60 mph off them. You choose which parts of the mod other cars get, and how strong
+- **Each car bends in its own way**: a car that is stiffer in some places, such as around the cabin, stays straighter there, and its soft parts fold further
 - **Boats take damage too**: ramming something hurts the hull and engine, and hard or repeated hits sink the boat. It has its own switch
 - **Parts break off**: bumpers, doors and bonnets come off where a car is hit hard, and wheels can break off
 - **Damaged engines keep failing**: a badly damaged engine wears down while it runs, until it dies
@@ -22,7 +23,7 @@ A native [PengVIn](https://app.radicle.xyz/nodes/seed.radicle.garden/rad:z2K8fti
 
 ## Requirements
 
-- PengVIn stable 0.3.1 (2aba0df) or newer, or nightly 00ca019 or newer. Tested on nightly 10e2413d.
+- PengVIn stable 0.3.1 (2aba0df) or newer, or nightly 00ca019 or newer. Tested on nightly 1188c08f.
 - Game version 1.0.2.1
 - Linux x86_64
 
@@ -57,7 +58,7 @@ Pause → PengVIn → Mods → Realistic Damage. The menu shows only what applie
 | Deepest fold (% of the car) | 10 to 40, default **30**: however hard the hit, it stops here |
 | Folds from (mph) | 5 to 60, default **12**. Slower hits stay as the game does them |
 | Hard hits wreck your car | on / off. Works with folding switched off too, and "Folds from" doesn't hold it back |
-| Wreck speed (mph) | 10 to 200, default **60**: the speed really lost in one hit |
+| Wreck speed (mph) | 10 to 200, default **60**: the speed really lost in one crash |
 | Boats take damage too | on / off. Only the boat you're in. Boats have no body that can bend, so the hull doesn't change shape |
 | Boat wreck speed (mph) | 10 to 200, default **40**: the speed lost in one hit that sinks it. Slower hits add up, and hits under 10 mph do nothing |
 | Parts break off | on / off. On, bumpers, doors and bonnets come off where your car is hit. Off, only what the game itself takes off |
@@ -80,7 +81,7 @@ Pause → PengVIn → Mods → Realistic Damage. The menu shows only what applie
 | Other cars lose parts | on / off, as for your car |
 | Other cars lose wheels | on / off. Off, they stay on |
 | Hard hits wreck other cars | on / off |
-| Other cars wreck speed (mph) | 10 to 200, default **60**: the speed really lost in one hit |
+| Other cars wreck speed (mph) | 10 to 200, default **60**: the speed really lost in one crash |
 | Their damaged engines keep failing | on / off, default **off**, so traffic doesn't slowly die after a crash |
 | Mission cars too | on / off, default **off** |
 
@@ -107,6 +108,6 @@ docker run --rm -v "$PWD":/src -w /src rust:1-bookworm cargo build --release --l
 
 ## Credits and license
 
-- Original mod, and the research into the game's functions: [LoronsoDev/gta6-vise-mods](https://github.com/LoronsoDev/gta6-vise-mods) (MIT, see `LICENSE-MIT`).
+- Based on RealisticDamage by LoronsoDev, who also did the research into the game's functions: [LoronsoDev/gta6-vise-mods](https://github.com/LoronsoDev/gta6-vise-mods) (MIT, see `LICENSE-MIT`).
 - The per-frame design and the way nearby cars are read follow the PengVIn port of Mimi's Police Overhaul (GPL-3.0-or-later).
 - Code: GPL-3.0-or-later (see `LICENSE`), because it includes PengVIn's mod library. Not affiliated with LoronsoDev, the game's makers or PengVIn.

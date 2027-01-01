@@ -1,7 +1,7 @@
 //! A car's soft body: a coarse cage of points that is awake during a hit and frozen afterwards
 //! (addresses for 1.0.2.1), and the calls the fold needs. Only from the mod's tick.
 
-use crate::crush::V3;
+use crate::crush::{Give, V3};
 use crate::game::{DAMAGE_FN, ENTITY_FN, ENTITY_ID, Game, Handle, f};
 
 pub const GET_ENTITY_VELOCITY: u64 = 0x27306B56B7FA2D4E;
@@ -71,6 +71,8 @@ impl Pose {
 pub struct Cage {
     pub live: usize,
     pub rest: Vec<V3>,
+    /// How stiff its blocks are, if they are not all alike.
+    pub give: Option<Give>,
 }
 
 impl Game {
@@ -178,9 +180,28 @@ impl Game {
             return None;
         }
         let first = self.u32(body, 0x38)? as usize;
-        let rest = self.points(self.ptr(self.ptr(body, 0x18)?, 0)?, count)?;
+        let shape = self.ptr(body, 0x18)?;
+        let rest = self.points(self.ptr(shape, 0)?, count)?;
         let live = within(self.ptr(w, 0x150)?, entry(0, first, 16)?)?;
-        Some(Cage { live, rest })
+        Some(Cage { live, rest, give: self.give(shape, count) })
+    }
+
+    /// The blocks of a cage: eight corners each, then their size and how stiff they are.
+    fn give(&self, shape: usize, points: usize) -> Option<Give> {
+        const SIZE: usize = 44;
+        let count = u16::from_le_bytes(self.read(within(shape, 0x58))?) as usize;
+        if !(1..=MAX_POINTS).contains(&count) {
+            return None;
+        }
+        let mut b = vec![0u8; count * SIZE];
+        if !self.host.memory().read(self.ptr(shape, 0x50)?, &mut b) {
+            return None;
+        }
+        let blocks = b.as_chunks::<SIZE>().0.iter().map(|c| {
+            let corners = std::array::from_fn(|i| u16::from_le_bytes([c[2 * i], c[2 * i + 1]]));
+            (corners, f32::from_le_bytes([c[20], c[21], c[22], c[23]]))
+        });
+        Give::new(&blocks.collect::<Vec<_>>(), points)
     }
 
     /// `count` points from `at`, if all of them can be read and make sense.
