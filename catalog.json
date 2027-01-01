@@ -5,14 +5,14 @@
     {
       "id": "realistic-damage",
       "name": "Realistic Damage",
-      "version": "1.3.0",
+      "version": "1.3.1",
       "author": "StrawberryEggRoll (based on LoronsoDev's RealisticDamage)",
-      "updated": "2027-01-01T18:15:25Z",
+      "updated": "2027-01-01T19:40:46Z",
       "category": "Vehicles",
       "summary": "Cars crumple more and fold around what they hit, parts and wheels break off, and badly damaged engines keep failing until they die.",
       "description": "Your car folds around what it hits: a pole leaves a deep notch in the nose, a wall flattens the whole front, and the shape stays. How deep, how much of the body one hit bends, the deepest fold and the speed it starts at are adjustable. Losing 60 mph in one crash wrecks the car; that speed is adjustable too. Cars also deform 2x as easily for the car you drive and 3x for the cars around you, each adjustable from 0.5x to 20x. Other cars fold too, a car you ram as hard as yours, and their engine only dies when one hit takes 60 mph off them; which parts of the mod they get, and how strong, is up to you. Boats take damage too: hard or repeated hits sink the one you're in. Bumpers, doors and bonnets come off where a car is hit hard, wheels can break off, and an engine below 70% health wears down while it runs, until it dies. Each part can be switched off. Mission cars are left alone unless you turn them on; the car you drive is always included. Based on LoronsoDev's RealisticDamage. Settings are in Pause → PengVIn → Mods → Realistic Damage.",
       "library": "librealistic_damage.so",
-      "source": "https://github.com/StrawberryEggRoll/realistic-damage/tree/1c33645fc3b7d3201e33cb1e5758f0a1e3bfa178",
+      "source": "https://github.com/StrawberryEggRoll/realistic-damage/tree/1aebf7ac189565ab57ed9683c7090a30e3a14dc3",
       "cxx": false,
       "requires": [],
       "hotkeys": "Ctrl+Shift+D turns it on and off. The key can be rebound.",
@@ -21,10 +21,10 @@
       "icon": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 40 40\" width=\"40\" height=\"40\">\n  <defs><linearGradient id=\"r\" x2=\"0\" y2=\"1\"><stop stop-color=\"#ffa45c\"/><stop offset=\".5\" stop-color=\"#f2557f\"/><stop offset=\"1\" stop-color=\"#5f2f9f\"/></linearGradient></defs>\n  <rect width=\"40\" height=\"40\" rx=\"9\" fill=\"url(#r)\"/>\n  <rect x=\"29.6\" y=\"6\" width=\"4.4\" height=\"28\" rx=\"1.6\" fill=\"#17141f\"/>\n  <path d=\"M5 26.5V21.6Q5 20 6.6 19.6L10.2 18.8L13.4 14.6Q14.2 13.6 15.5 13.6H20.2Q21.4 13.6 22.1 14.6L24.4 18.2L27.6 17.2L26 20.4L29.6 22.4L26.2 24.2L27.8 28H6.4Q5 28 5 26.5Z\" fill=\"#17141f\" stroke=\"#fff\" stroke-opacity=\".4\" stroke-width=\".7\" stroke-linejoin=\"round\"/>\n  <path d=\"M12.4 18.6L14.6 15.8H17V18.6ZM18.6 15.8H20.2L22 18.6H18.6Z\" fill=\"#9fd3ff\"/>\n  <path d=\"M25.4 13.6L23.8 10.4M28 12.4V8.8M36 13.2L37.4 10.6\" stroke=\"#fff\" stroke-width=\"1.5\" stroke-linecap=\"round\"/>\n  <circle cx=\"11\" cy=\"28\" r=\"3.3\" fill=\"#e6e2ee\" stroke=\"#17141f\" stroke-width=\"1.6\"/><circle cx=\"22.4\" cy=\"28\" r=\"3.3\" fill=\"#e6e2ee\" stroke=\"#17141f\" stroke-width=\"1.6\"/>\n</svg>\n",
       "prebuilt": {
         "repo": "StrawberryEggRoll/realistic-damage",
-        "tag": "v1.3.0",
-        "asset": "realistic-damage-1.3.0.zip",
-        "sha256": "bf74574da8307e6c23a620b7fb441fa34fe3ed3275d48aca8ad1f224814f03f9",
-        "size": 794284
+        "tag": "v1.3.1",
+        "asset": "realistic-damage-1.3.1.zip",
+        "sha256": "a9de48951f410dc403914f39717726d7d099fa86109db7fb653f5e0f36ea7162",
+        "size": 795488
       }
     }
   ]
